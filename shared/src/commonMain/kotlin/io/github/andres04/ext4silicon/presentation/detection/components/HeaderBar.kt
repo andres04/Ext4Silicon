@@ -40,10 +40,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.andres04.ext4silicon.AppInfo
 import io.github.andres04.ext4silicon.domain.model.AppLanguage
 import io.github.andres04.ext4silicon.domain.model.AppThemeMode
 import io.github.andres04.ext4silicon.presentation.i18n.LocalStrings
@@ -104,12 +106,31 @@ fun HeaderBar(
                         }
                     }
                     Column {
-                        Text(
-                            text = "Ext4Silicon",
-                            color = Ext4Colors.TextPrimary,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = AppInfo.NAME,
+                                color = Ext4Colors.TextPrimary,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Surface(
+                                color = Ext4Colors.SurfaceElevated,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, Ext4Colors.Border),
+                            ) {
+                                Text(
+                                    text = "v${AppInfo.VERSION}",
+                                    color = Ext4Colors.TextMuted,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                         Text(
                             text = strings.appSubtitle,
                             color = Ext4Colors.TextSecondary,

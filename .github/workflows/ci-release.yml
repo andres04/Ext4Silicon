@@ -1,0 +1,99 @@
+name: CI & macOS Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Build & Unit Tests
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests and compile desktop app
+        run: |
+          chmod +x gradlew
+          ./gradlew :shared:jvmTest :desktopApp:compileKotlin --stacktrace
+
+  release:
+    name: Package macOS Apple Silicon DMG
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+          else
+            VER="${{ inputs.version }}"
+          fi
+          echo "value=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build ProGuard Release DMG
+        run: |
+          chmod +x gradlew
+          ./gradlew :desktopApp:packageReleaseDmg -PappVersion="${{ steps.version.outputs.value }}" --stacktrace
+
+      - name: Generate SHA-256 checksum
+        run: |
+          cd desktopApp/build/compose/binaries/main-release/dmg
+          DMG_FILE="Ext4Silicon-${{ steps.version.outputs.value }}.dmg"
+          shasum -a 256 "${DMG_FILE}" > "${DMG_FILE}.sha256"
+          cat "${DMG_FILE}.sha256"
+
+      - name: Upload DMG build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ext4Silicon-${{ steps.version.outputs.value }}-macos-arm64
+          path: |
+            desktopApp/build/compose/binaries/main-release/dmg/*.dmg
+            desktopApp/build/compose/binaries/main-release/dmg/*.sha256
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Ext4Silicon ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            desktopApp/build/compose/binaries/main-release/dmg/*.dmg
+            desktopApp/build/compose/binaries/main-release/dmg/*.sha256

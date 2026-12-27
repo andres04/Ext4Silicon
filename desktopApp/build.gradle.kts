@@ -78,7 +78,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
             packageName = "Ext4Silicon"
-            packageVersion = "1.0.0"
+            packageVersion = providers.gradleProperty("appVersion").orElse("1.0.0").get()
             description = "Mount Linux ext4 and encrypted drives on macOS (Apple Silicon)"
             vendor = "Andrés Escobar"
             copyright = "© 2026 Andrés Escobar"

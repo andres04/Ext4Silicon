@@ -40,13 +40,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.github.andres04.ext4silicon.AppInfo
 import io.github.andres04.ext4silicon.domain.model.AppThemeMode
 import io.github.andres04.ext4silicon.presentation.i18n.LocalStrings
 import io.github.andres04.ext4silicon.presentation.theme.Ext4Colors
 import io.github.andres04.ext4silicon.presentation.theme.Ext4SiliconTheme
-
-private const val AUTHOR_NAME = "Andrés Escobar"
-private const val AUTHOR_GITHUB_URL = "https://github.com/andres04"
 
 @Composable
 fun AboutDialog(
@@ -60,7 +58,7 @@ fun AboutDialog(
     ) {
         AboutDialogContent(
             onOpenGithub = {
-                runCatching { uriHandler.openUri(AUTHOR_GITHUB_URL) }
+                runCatching { uriHandler.openUri(AppInfo.GITHUB_URL) }
             },
             onDismiss = onDismiss,
         )
@@ -144,13 +142,13 @@ internal fun AboutDialogContent(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "Ext4Silicon",
+                        text = AppInfo.NAME,
                         color = Ext4Colors.TextPrimary,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "macOS • Apple Silicon (aarch64)",
+                        text = "v${AppInfo.VERSION} • macOS Apple Silicon (aarch64)",
                         color = Ext4Colors.TextMuted,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
@@ -193,7 +191,7 @@ internal fun AboutDialogContent(
                                 fontSize = 11.sp,
                             )
                             Text(
-                                text = AUTHOR_NAME,
+                                text = AppInfo.AUTHOR,
                                 color = Ext4Colors.TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -215,7 +213,7 @@ internal fun AboutDialogContent(
                                 modifier = Modifier.size(15.dp),
                             )
                             Text(
-                                text = AUTHOR_GITHUB_URL,
+                                text = AppInfo.GITHUB_URL,
                                 color = Ext4Colors.Primary,
                                 fontSize = 12.sp,
                                 fontFamily = FontFamily.Monospace,
