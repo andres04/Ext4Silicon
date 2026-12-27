@@ -1,0 +1,46 @@
+# Gradle & Kotlin
+.gradle/
+.kotlin/
+build/
+**/build/
+!src/**/build/
+local.properties
+gradle-app.setting
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+captures/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+xcuserdata/
+
+# Packaged binaries & artifacts (upload via GitHub Releases instead)
+*.dmg
+*.pkg
+*.app/
+*.iso
+*.tar.gz
+*.log
+*.hprof
+
+# Signing certificates & secrets
+*.p12
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.jks
+*.keystore
+
+# Native / C++ build artifacts
+.externalNativeBuild/
+.cxx/
+*.o
+*.dSYM/
