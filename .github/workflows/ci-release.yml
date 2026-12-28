@@ -18,13 +18,13 @@ permissions:
 
 jobs:
   test:
-    name: Build & Unit Tests
+    name: Build & Native Unit Tests
     runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up JDK 21 (for Gradle)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -33,10 +33,10 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run unit tests and compile desktop app
+      - name: Run Kotlin/Native macosArm64 unit tests
         run: |
           chmod +x gradlew
-          ./gradlew :shared:jvmTest :desktopApp:compileKotlin --stacktrace
+          ./gradlew :core:macosArm64Test --stacktrace
 
   release:
     name: Package macOS Apple Silicon DMG
@@ -47,7 +47,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up JDK 21 (for Gradle)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -67,14 +67,14 @@ jobs:
           echo "value=${VER}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
 
-      - name: Build ProGuard Release DMG
+      - name: Build Native macOS App & DMG
         run: |
-          chmod +x gradlew
-          ./gradlew :desktopApp:packageReleaseDmg -PappVersion="${{ steps.version.outputs.value }}" --stacktrace
+          chmod +x gradlew macosApp/build-macos-app.sh
+          ./macosApp/build-macos-app.sh "${{ steps.version.outputs.value }}"
 
       - name: Generate SHA-256 checksum
         run: |
-          cd desktopApp/build/compose/binaries/main-release/dmg
+          cd macosApp/build
           DMG_FILE="Ext4Silicon-${{ steps.version.outputs.value }}.dmg"
           shasum -a 256 "${DMG_FILE}" > "${DMG_FILE}.sha256"
           cat "${DMG_FILE}.sha256"
@@ -84,8 +84,8 @@ jobs:
         with:
           name: Ext4Silicon-${{ steps.version.outputs.value }}-macos-arm64
           path: |
-            desktopApp/build/compose/binaries/main-release/dmg/*.dmg
-            desktopApp/build/compose/binaries/main-release/dmg/*.sha256
+            macosApp/build/*.dmg
+            macosApp/build/*.sha256
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -95,5 +95,5 @@ jobs:
           name: Ext4Silicon ${{ steps.version.outputs.tag }}
           generate_release_notes: true
           files: |
-            desktopApp/build/compose/binaries/main-release/dmg/*.dmg
-            desktopApp/build/compose/binaries/main-release/dmg/*.sha256
+            macosApp/build/*.dmg
+            macosApp/build/*.sha256

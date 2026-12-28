@@ -2,23 +2,25 @@
 
 **Ext4 partition mounter for macOS on Apple Silicon (M1+)**
 
-Ext4Silicon is a macOS desktop application for Apple Silicon (M1 and later) that detects and mounts Linux **ext4** and **LUKS-encrypted ext4** drives directly in **macOS Finder** — without requiring VMware Fusion, Parallels, or Docker.
+Ext4Silicon is a native macOS Apple Silicon (M1 and later) application that detects and mounts Linux **ext4** and **LUKS-encrypted ext4** drives directly in **macOS Finder** — without requiring VMware Fusion, Parallels, or Docker.
 
-It runs a lightweight embedded **Alpine Linux (`aarch64`)** microVM on **QEMU HVF** (`Hypervisor.framework`) with direct block-device access (`virtio-blk`) and a private local `vmnet-shared` network bridge to expose the mounted volume cleanly to Finder over SMB.
+It pairs a lightweight **SwiftUI** native macOS presentation layer with a statically linked **Kotlin/Native (`macosArm64`)** core (`Ext4SiliconCore.framework`), running an embedded **Alpine Linux (`aarch64`)** microVM on **QEMU HVF** (`Hypervisor.framework`) with direct block-device access (`virtio-blk`) and a private local `vmnet-shared` network bridge exposed cleanly to Finder over SMB (`Ext4Silicon.local`).
 
 ---
 
 ## Features
 
-- **Native Finder integration**: Browse, read, and write files on ext4 and LUKS-encrypted drives directly in Finder, with a temporary Desktop shortcut and sidebar access.
+- **Native Finder integration (`Ext4Silicon.local`)**: Browse, read, and write files on ext4 and LUKS-encrypted drives directly in Finder, advertised via Bonjour/mDNS with a clean hostname, temporary Desktop shortcut, and sidebar access.
+- **Pure native Apple Silicon footprint**: Built with SwiftUI + Kotlin/Native (`macosArm64`) — ~12 MB `.app`, ~4.2 MB `.dmg`, and ~55–65 MB idle UI memory.
 - **No VMware or Docker required**: Uses `qemu-system-aarch64` with Apple Silicon hardware acceleration (`-accel hvf`) and a minimal ~107 MB `alpine-virt` ISO verified by SHA-256.
-- **LUKS & plain ext4 support**: Automatically detects whether a partition is LUKS-encrypted or plain ext4 before mounting; prompts for the passphrase only when encrypted.
+- **Offline persistent package cache**: Caches Alpine's `cryptsetup`, `e2fsprogs`, `samba`, and `avahi` packages in a local sparse ext4 image (`/dev/vdd`), making subsequent mounts fast and 100% offline.
+- **LUKS & plain ext4 support**: Automatically detects whether a partition is LUKS-encrypted or plain ext4 before mounting; opens a native macOS password window only when encrypted.
 - **Internal dual-boot safety**: Recognizes Linux GPT partitions on internal drives (e.g. Asahi Linux) and mounts them **read-only** without touching macOS partitions.
-- **Persistent sessions**: Closing the Ext4Silicon window keeps the Alpine microVM and Finder volume alive (0 MB UI RAM). Reopening the app automatically re-attaches to active sessions for safe unmounting.
-- **Low-memory footprint**: Uses `virtio-balloon` (`free-page-reporting=on`) so Alpine reclaims temporary Argon2id/boot RAM back to macOS after unlocking LUKS, plus ProGuard-optimized release builds.
-- **Native macOS authorization**: Packaged `.app` builds include a Swift **Privileged Helper Daemon** (`io.github.andres04.ext4silicon.helper`) and native **Touch ID / macOS password** authentication (`LocalAuthentication`).
+- **Persistent sessions**: Closing Ext4Silicon keeps the Alpine microVM and Finder volume alive. Reopening the app automatically re-attaches to active sessions for safe unmounting.
+- **Low-memory VM**: Uses `virtio-balloon` (`free-page-reporting=on`) so Alpine reclaims temporary Argon2id/boot RAM back to macOS after unlocking LUKS.
+- **Native macOS authorization & unified permissions**: Includes a Swift **Privileged Helper Daemon** (`io.github.andres04.ext4silicon.helper`) and native **Touch ID / macOS password** authentication (`LocalAuthentication`), unified under a single **Ext4Silicon** entry in Full Disk Access.
 - **Safe unmounting**: Unmounts macOS `/Volumes/<share>` first, then cleanly unmounts ext4, closes LUKS (`cryptsetup luksClose`), and shuts down the microVM. If files or Finder windows are still open, it keeps the VM alive to prevent data loss.
-- **9 languages & Light/Dark themes**: English (default), Español, Français, Deutsch, Português, Italiano, 日本語, 한국어, and 中文 (简体), with automatic system locale detection and persisted theme/language preferences.
+- **9 languages & Light/Dark themes**: English (default), Español, Français, Deutsch, Português, Italiano, 日本語, 한국어, and 中文 (简体), with automatic system locale detection and persisted preferences.
 
 ---
 
@@ -30,18 +32,20 @@ Instead of fragile macOS USB passthrough (`libusb` conflicts with `IOUSBHost`) o
 
 ```mermaid
 flowchart LR
-    UI["Ext4Silicon UI\n(Compose Multiplatform Desktop)"]
+    UI["Ext4Silicon UI\n(Native SwiftUI + AppKit)"]
+    Core["Ext4SiliconCore.framework\n(Kotlin/Native macosArm64)"]
     Auth["macOS Touch ID / Auth\n(LocalAuthentication)"]
     Helper["Privileged Helper Daemon\n(Swift LaunchDaemon)"]
     QEMU["QEMU HVF (aarch64)\nAlpine Linux microVM"]
     Disk["Physical Drive\n/dev/rdiskXsY (virtio-blk)"]
-    SMB["Samba (port 445)\nvmnet-shared local IP"]
+    SMB["Samba + Avahi (mDNS)\nExt4Silicon.local"]
     Finder["macOS Finder\n/Volumes/<share>"]
 
-    UI -->|Native Auth| Auth
-    UI -->|Unix Socket RPC| Helper
+    UI -->|In-Process Bridge| Core
+    Core -->|Native Auth| Auth
+    Core -->|Unix Socket RPC| Helper
     Helper -->|Launches detached| QEMU
-    UI <-->|virtio-serial ctrl.sock\nLUKS & UNMOUNT| QEMU
+    Core <-->|virtio-serial ctrl.sock\nLUKS & UNMOUNT| QEMU
     QEMU <-->|Raw Block I/O| Disk
     QEMU --> SMB
     SMB <-->|Native SMB2/3| Finder
@@ -49,18 +53,25 @@ flowchart LR
 
 ### Codebase Architecture (Clean Architecture + MVI)
 
-The project is organized as a Kotlin Multiplatform (JVM/Desktop) codebase following **Clean Architecture** and **MVI**:
+The repository is cleanly split into two layers:
 
-- **`shared/src/commonMain/.../domain/`** — Pure Kotlin domain models (`DiskPartition`, `MountSession`, `AlpineRelease`, `AppPreferences`), repository interfaces, and single-responsibility Use Cases (zero UI, network, or JVM dependencies).
-- **`shared/src/commonMain/.../data/` & `shared/src/jvmMain/.../data/`** — Data sources and repository implementations:
-  - `MacDiskScanner` & `DiskutilJsonParser`: Unprivileged physical disk discovery via `diskutil list -plist physical` + `plutil`, GPT/MBR classification, and superblock inspection (`0xEF53` / `LUKS\xBA\xBE`).
-  - `AlpineApi` & `MacAlpineFileStore`: Fetches the official Alpine `aarch64` manifest, streams the `alpine-virt` ISO, and verifies SHA-256 checksums.
-  - `MacQemuManager`: Detects or installs `qemu-system-aarch64` via Homebrew.
-  - `ApkovlBuilder` & `MacMountEngine`: Generates an in-memory USTAR `apkovl` overlay, manages persistent daemonized QEMU sessions, runs the `virtio-serial` control protocol, and mounts/unmounts Finder volumes.
-  - `PrivilegedHelperClient`: Communicates with the Swift LaunchDaemon over `/var/run/ext4silicon-helper.sock` and invokes native macOS `LocalAuthentication` in packaged `.app` builds.
-  - `MacPreferencesStore` & `MacActivityLogStore`: Persists non-sensitive preferences (`~/.ext4silicon/settings.properties`) and rotating logs (`~/.ext4silicon/logs/ext4silicon.log`).
-- **`shared/src/commonMain/.../presentation/`** — Unidirectional MVI (`DetectionViewModel`, `DetectionState`, `DetectionEvents`), stateless Compose Multiplatform UI components, Dark/Light theme (`Ext4SiliconTheme`), wireframe vector logo (`Ext4SiliconLogo`), and 9-language typed i18n (`AppStrings`).
-- **`desktopApp/`** — macOS desktop entry point (`MainKt`), Gradle DMG/ProGuard packaging, app icon (`Ext4Silicon.icns`), and native Swift sources (`desktopApp/native/macos/ext4silicon-helper.swift`, `ext4silicon-auth.swift`).
+- **`:core` (Kotlin/Native `macosArm64` static framework — `Ext4SiliconCore.framework`)**:
+  - `core/src/commonMain/.../domain/` — Pure Kotlin domain models (`DiskPartition`, `MountSession`, `AlpineRelease`, `AppPreferences`), repository interfaces, Koin `domainModule`, and single-responsibility Use Cases.
+  - `core/src/commonMain/.../data/` — Platform-agnostic repositories, `DiskutilJsonParser`, `AlpineReleaseParser`, `AlpineApi` (Ktor), and Koin `dataModule`.
+  - `core/src/macosArm64Main/.../data/` — Native macOS implementations using Foundation/POSIX/Ktor Darwin:
+    - `NativeDiskScanner`: Unprivileged physical disk discovery via `diskutil list -plist physical` + `plutil` and GPT/MBR classification.
+    - `NativeAlpineFileStore`: Streams the `alpine-virt` ISO and verifies SHA-256 checksums via CommonCrypto.
+    - `NativeQemuManager`: Detects or installs `qemu-system-aarch64` via Homebrew.
+    - `NativeApkovlBuilder` & `NativeMountEngine`: Generates the USTAR `apkovl` overlay, manages persistent daemonized QEMU sessions with offline `/dev/vdd` package caching, drives the `virtio-serial` control protocol, and mounts/unmounts Finder volumes over `Ext4Silicon.local`.
+    - `NativePrivilegedHelperClient`: Communicates with the Swift LaunchDaemon over `/var/run/ext4silicon-helper.sock` and invokes native macOS `LocalAuthentication`.
+    - `NativePreferencesAndLogStore`: Persists non-sensitive preferences (`~/.ext4silicon/settings.properties`) and logs (`~/.ext4silicon/logs/`).
+  - `core/src/macosArm64Main/.../core/CoreSwiftBridge.kt` — In-process JSON command/event bridge exported to SwiftUI.
+- **`macosApp/` (Native SwiftUI Presentation Layer + macOS Helpers)**:
+  - `Sources/App/` — SwiftUI app entry point (`Ext4SiliconApp`), native macOS menu bar commands, and `NativeWindowManager` for secondary native `NSWindow` dialogs.
+  - `Sources/CoreBridge/` — `KotlinCoreClient` adapter binding SwiftUI directly to `Ext4SiliconCore.framework`.
+  - `Sources/Presentation/` — Feature-organized presentation layer (`Detection/DetectionScreen`, `DetectionState`, `DetectionViewModel`, `Detection/Components/*`, `I18n/AppStrings`, `Theme/Ext4SiliconTheme`).
+  - `Helpers/` — Native Swift helper binaries (`ext4silicon-helper.swift`, `ext4silicon-helper-Info.plist`, `ext4silicon-auth.swift`).
+  - `Resources/` — Apple HIG squircle icon (`Ext4Silicon.icns`) and Full Disk Access setup illustration (`macos_fda_permission.png`).
 
 ---
 
@@ -75,11 +86,9 @@ The project is organized as a Kotlin Multiplatform (JVM/Desktop) codebase follow
 
 ## Requirements
 
-- **macOS on Apple Silicon** (M1, M2, M3, M4 or newer, `arm64`)
+- **macOS 14+ on Apple Silicon** (M1, M2, M3, M4 or newer, `arm64`)
 - **Homebrew** (to install `qemu` automatically from the in-app setup wizard, or an existing `qemu-system-aarch64` binary)
-- **Full Disk Access** permission in **System Settings → Privacy & Security → Full Disk Access** enabled for:
-  - `Ext4Silicon`
-  - `io.github.andres04.ext4silicon.helper` (installed automatically on first mount)
+- **Full Disk Access** permission in **System Settings → Privacy & Security → Full Disk Access** enabled for **`Ext4Silicon`**
 
 ---
 
@@ -99,31 +108,25 @@ The project is organized as a Kotlin Multiplatform (JVM/Desktop) codebase follow
 
 ## Building from Source
 
-Requires **JDK 17+** (JDK 21 recommended) and **Xcode Command Line Tools** (`swiftc` for the macOS helper binaries).
+Requires **macOS on Apple Silicon**, **Xcode** (for SwiftUI & Kotlin/Native `macosArm64` linking), and **JDK 21** (for running Gradle).
 
 ### Run unit tests
 
 ```bash
-./gradlew :shared:jvmTest
+./gradlew :core:macosArm64Test
 ```
 
-### Run in development mode
-
-> Grant Full Disk Access to Terminal when testing raw block-device mounts from development mode.
+### Build native `.app` and `.dmg`
 
 ```bash
-./gradlew --no-daemon :desktopApp:run
+chmod +x macosApp/build-macos-app.sh
+./macosApp/build-macos-app.sh 1.0.0
 ```
 
-### Build optimized Release DMG (ProGuard + Swift helpers)
-
-```bash
-./gradlew :desktopApp:packageReleaseDmg
-```
-
-The generated installer will be located at:
+The generated bundle and installer will be located at:
 ```text
-desktopApp/build/compose/binaries/main-release/dmg/Ext4Silicon-1.0.0.dmg
+macosApp/build/Ext4Silicon.app
+macosApp/build/Ext4Silicon-1.0.0.dmg
 ```
 
 ---
