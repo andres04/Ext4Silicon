@@ -43,6 +43,7 @@ struct FullDiskAccessDialogView: View {
                     Image(nsImage: nsImg)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: 56)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(colors.border, lineWidth: 1))
                 }
@@ -101,7 +102,7 @@ struct FullDiskAccessDialogView: View {
             .padding(14)
             .background(colors.surface)
         }
-        .frame(width: 520)
+        .frame(width: 540)
         .background(colors.background)
     }
 }

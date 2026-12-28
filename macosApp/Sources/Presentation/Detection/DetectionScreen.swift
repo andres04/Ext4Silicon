@@ -78,6 +78,8 @@ struct DetectionScreen: View {
                 id: WindowID.setup,
                 title: vm.strings.setupDialogTitle,
                 vm: vm,
+                preferredWidth: 520,
+                minHeight: 360,
                 content: AlpineSetupDialogView(vm: vm),
                 onClose: { vm.showAlpineSetupDialog = false }
             )
@@ -92,6 +94,8 @@ struct DetectionScreen: View {
                 id: WindowID.luks,
                 title: vm.strings.luksDialogTitle,
                 vm: vm,
+                preferredWidth: 460,
+                minHeight: 240,
                 content: LuksPassphraseDialogView(vm: vm, partition: partition),
                 onClose: {
                     if vm.luksDialogPartition != nil {
@@ -110,6 +114,8 @@ struct DetectionScreen: View {
                 id: WindowID.macAdmin,
                 title: vm.strings.macAdminDialogTitle,
                 vm: vm,
+                preferredWidth: 440,
+                minHeight: 240,
                 content: MacAdminPasswordDialogView(vm: vm, prompt: prompt),
                 onClose: {
                     if vm.macAdminPrompt != nil && vm.macAdminPrompt?.isSubmitting == false {
@@ -128,6 +134,8 @@ struct DetectionScreen: View {
                 id: WindowID.fullDiskAccess,
                 title: vm.strings.fdaDialogTitle,
                 vm: vm,
+                preferredWidth: 540,
+                minHeight: 380,
                 content: FullDiskAccessDialogView(vm: vm),
                 onClose: { vm.showFullDiskAccessDialog = false }
             )
@@ -142,6 +150,8 @@ struct DetectionScreen: View {
                 id: WindowID.about,
                 title: vm.strings.aboutDialogTitle,
                 vm: vm,
+                preferredWidth: 420,
+                minHeight: 320,
                 content: AboutDialogView(vm: vm),
                 onClose: { vm.showAboutDialog = false }
             )

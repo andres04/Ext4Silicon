@@ -107,6 +107,9 @@ ln -s /Applications "$STAGE_DIR/Applications"
 hdiutil create -volname "Ext4Silicon" -srcfolder "$STAGE_DIR" -ov -format UDZO "$DMG_PATH" >/dev/null
 rm -rf "$STAGE_DIR"
 
+(cd "$BUILD_DIR" && shasum -a 256 "$(basename "$DMG_PATH")" > "$(basename "$DMG_PATH").sha256")
+
 echo "DONE! Pure Native macOS ARM64 build ready:"
 du -sh "$APP_BUNDLE"
-ls -lh "$APP_BUNDLE/Contents/MacOS/Ext4Silicon" "$DMG_PATH"
+ls -lh "$APP_BUNDLE/Contents/MacOS/Ext4Silicon" "$DMG_PATH" "${DMG_PATH}.sha256"
+cat "${DMG_PATH}.sha256"

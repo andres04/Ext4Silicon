@@ -48,6 +48,7 @@ class NativeMountEngine(
         val ctrlSockPath: String,
         val sessionDir: String,
         val desktopShortcut: String?,
+        val ctrlFd: Int = -1,
     )
 
     private data class PackageCacheTarget(
@@ -79,8 +80,11 @@ class NativeMountEngine(
         }
         lock.lock()
         try {
+            val previousFds = activeVms.mapValues { it.value.ctrlFd }
             activeVms.clear()
-            activeVms.putAll(discovered)
+            discovered.forEach { (id, item) ->
+                activeVms[id] = item.copy(ctrlFd = previousFds[id] ?: -1)
+            }
             discovered.values.map { it.session }
         } finally {
             lock.unlock()
@@ -153,23 +157,29 @@ class NativeMountEngine(
                 return@withContext
             }
 
-            val totalSteps = if (isEncrypted) 9 else 8
-            var stepCount = 0
-            suspend fun emitStep(detail: String, key: MountStepKey, arg: String = "") {
-                stepCount += 1
-                onProgress(MountProgress.Step(detail = detail, key = key, arg = arg, stepNumber = stepCount, totalSteps = totalSteps))
+            val totalSteps = if (isEncrypted) 10 else 9
+            suspend fun emitStep(stepNumber: Int, detail: String, key: MountStepKey, arg: String = "") {
+                onProgress(
+                    MountProgress.Step(
+                        detail = detail,
+                        key = key,
+                        arg = arg,
+                        stepNumber = stepNumber.coerceIn(1, totalSteps),
+                        totalSteps = totalSteps,
+                    ),
+                )
             }
 
             helper.cleanupOrphan(rawNode)
 
-            emitStep("Preparing Alpine kernel and initramfs (aarch64)...", MountStepKey.PREPARING_KERNEL)
+            emitStep(1, "Preparing Alpine kernel and initramfs (aarch64)...", MountStepKey.PREPARING_KERNEL)
             val (kernelPath, initramfsPath) = extractAlpineBootFiles(alpineIsoPath)
 
             val shareName = buildShareName(partition)
             val vmHostName = chooseVmHostName()
             val smbUser = "ext4_${generateSessionToken(6)}"
 
-            emitStep("Building Alpine overlay and secure virtio-serial channel...", MountStepKey.BUILDING_OVERLAY)
+            emitStep(2, "Building Alpine overlay and secure virtio-serial channel...", MountStepKey.BUILDING_OVERLAY)
             val sDir = createPrivateSessionDir(partition.deviceIdentifier)
             sessionDir = sDir
             val ovlDir = "$sDir/ovl"
@@ -183,7 +193,7 @@ class NativeMountEngine(
             NativeApkovlBuilder.buildOverlayArchive(apkovlPath, buildGuestAgentScript())
             val pkgCache = preparePackageCache(alpineIsoPath)
 
-            emitStep("Starting persistent Alpine microVM (QEMU HVF)...", MountStepKey.STARTING_VM)
+            emitStep(3, "Starting persistent Alpine microVM (QEMU HVF)...", MountStepKey.STARTING_VM)
             val launch = helper.launchQemu(
                 qemuBinary = qemuBinary,
                 kernelPath = kernelPath,
@@ -226,7 +236,7 @@ class NativeMountEngine(
 
                 when {
                     msg == "STATE:BOOTED" -> {
-                        emitStep("Alpine started — sending session configuration...", MountStepKey.VM_STARTED_SENDING_CONFIG)
+                        emitStep(4, "Alpine started — sending session configuration...", MountStepKey.VM_STARTED_SENDING_CONFIG)
                         writeSocketLine(ctrlFd, "MODE=${if (isEncrypted) "LUKS" else "PLAIN"}")
                         writeSocketLine(ctrlFd, "RO=${if (isReadOnly) "1" else "0"}")
                         writeSocketLine(ctrlFd, "SHARE=$shareName")
@@ -239,10 +249,10 @@ class NativeMountEngine(
                         vmHostIp = msg.removePrefix("STATE:VM_IP=").trim().takeIf { it.isNotBlank() }
                     }
                     msg == "STATE:INSTALLING_PACKAGES_CACHED" -> {
-                        emitStep("Loading cached tools (cryptsetup, e2fsprogs, samba) offline...", MountStepKey.LOADING_CACHED_ALPINE_TOOLS)
+                        emitStep(5, "Loading cached tools (cryptsetup, e2fsprogs, samba) offline...", MountStepKey.LOADING_CACHED_ALPINE_TOOLS)
                     }
                     msg == "STATE:INSTALLING_PACKAGES" -> {
-                        emitStep("Installing cryptsetup, e2fsprogs, and samba in Alpine...", MountStepKey.INSTALLING_ALPINE_TOOLS)
+                        emitStep(5, "Installing cryptsetup, e2fsprogs, and samba in Alpine...", MountStepKey.INSTALLING_ALPINE_TOOLS)
                     }
                     msg == "STATE:CACHE_SAVED" || msg == "STATE:CACHE_HIT" -> {
                         NativeFs.writeText(pkgCache.readyMarkerPath, "$PKG_CACHE_VERSION\n")
@@ -252,9 +262,9 @@ class NativeMountEngine(
                     }
                     msg == "STATE:PACKAGES_OK" -> {
                         if (isEncrypted) {
-                            emitStep("Tools ready — unlocking encrypted drive...", MountStepKey.OPENING_LUKS)
+                            emitStep(6, "Tools ready — unlocking encrypted drive...", MountStepKey.OPENING_LUKS)
                         } else {
-                            emitStep("Tools ready — mounting ext4...", MountStepKey.MOUNTING_EXT4)
+                            emitStep(6, "Tools ready — mounting ext4...", MountStepKey.MOUNTING_EXT4)
                         }
                     }
                     msg == "NEED_LUKS" -> {
@@ -271,14 +281,14 @@ class NativeMountEngine(
                         return@withContext
                     }
                     msg == "STATE:LUKS_OPEN" -> {
-                        emitStep("Drive unlocked — mounting ext4 filesystem...", MountStepKey.LUKS_UNLOCKED_MOUNTING_EXT4)
+                        emitStep(7, "Drive unlocked — mounting ext4 filesystem...", MountStepKey.LUKS_UNLOCKED_MOUNTING_EXT4)
                     }
                     msg == "STATE:EXT4_MOUNTED" -> {
-                        emitStep("ext4 mounted — starting local SMB server...", MountStepKey.EXT4_MOUNTED_STARTING_SMB)
+                        emitStep(if (isEncrypted) 8 else 7, "ext4 mounted — starting local SMB server...", MountStepKey.EXT4_MOUNTED_STARTING_SMB)
                     }
                     msg == "STATE:SMB_READY" -> {
                         val target = vmHostIp ?: "192.168.2.2"
-                        emitStep("SMB ready at $target:$STANDARD_SMB_PORT — connecting Finder...", MountStepKey.SMB_READY_CONNECTING_FINDER, "$target:$STANDARD_SMB_PORT")
+                        emitStep(if (isEncrypted) 9 else 8, "SMB ready at $target:$STANDARD_SMB_PORT — connecting Finder...", MountStepKey.SMB_READY_CONNECTING_FINDER, "$target:$STANDARD_SMB_PORT")
                         smbReady = true
                         break
                     }
@@ -298,10 +308,12 @@ class NativeMountEngine(
             val mdnsHost = "$vmHostName.local"
             val mountHost = if (waitForMdnsResolution(mdnsHost, vmHostIp!!, 2_500L, qemuPid)) mdnsHost else vmHostIp!!
 
-            emitStep("Mounting smb://$mountHost/$shareName in macOS...", MountStepKey.MOUNTING_SMB_IN_MACOS, "smb://$mountHost/$shareName")
+            emitStep(totalSteps, "Mounting smb://$mountHost/$shareName in macOS...", MountStepKey.MOUNTING_SMB_IN_MACOS, "smb://$mountHost/$shareName")
             val volumePath = mountSmbInFinder(mountHost, smbUser, smbPassword, shareName, secrets, qemuPid)
 
-            close(ctrlFd)
+            // Keep ctrlFd open while the app stays running so Unmount delivers "UNMOUNT"
+            // immediately without reconnecting QEMU's virtio-serial socket.
+            val retainedCtrlFd = ctrlFd
             ctrlFd = -1
 
             val session = MountSession(
@@ -314,7 +326,7 @@ class NativeMountEngine(
                 isReadOnly = isReadOnly,
             )
             val shortcut = createDesktopShortcut(shareName, volumePath)
-            val persisted = PersistedVmSession(session, qemuPid, ctrlSockPath, sDir, shortcut)
+            val persisted = PersistedVmSession(session, qemuPid, ctrlSockPath, sDir, shortcut, ctrlFd = retainedCtrlFd)
             saveSessionMetadata(persisted)
 
             lock.lock()
@@ -361,15 +373,29 @@ class NativeMountEngine(
             ),
         )
         if (NativeFs.exists(session.volumePath)) {
-            val res = NativeProcess.run("/usr/sbin/diskutil", listOf("unmount", session.volumePath), timeoutSeconds = 20)
-            if (res.exitCode != 0) {
-                onProgress(
-                    MountProgress.Failed(
-                        message = "Volume ${session.shareName} is busy: ${res.combinedOutput}",
-                        isVolumeBusy = true,
-                    ),
-                )
-                return@withContext
+            // Try `/sbin/umount` first: detaches SMB mounts directly without waiting ~10s on diskarbitrationd.
+            val umountRes = NativeProcess.run("/sbin/umount", listOf(session.volumePath), timeoutSeconds = 10)
+            if (umountRes.exitCode != 0 && NativeFs.exists(session.volumePath)) {
+                val out = umountRes.combinedOutput
+                if (out.contains("Resource busy", ignoreCase = true) || out.contains("busy", ignoreCase = true)) {
+                    onProgress(
+                        MountProgress.Failed(
+                            message = "Volume ${session.shareName} is busy: $out",
+                            isVolumeBusy = true,
+                        ),
+                    )
+                    return@withContext
+                }
+                val res = NativeProcess.run("/usr/sbin/diskutil", listOf("unmount", session.volumePath), timeoutSeconds = 20)
+                if (res.exitCode != 0 && NativeFs.exists(session.volumePath)) {
+                    onProgress(
+                        MountProgress.Failed(
+                            message = "Volume ${session.shareName} is busy: ${res.combinedOutput}",
+                            isVolumeBusy = true,
+                        ),
+                    )
+                    return@withContext
+                }
             }
         }
 
@@ -388,18 +414,22 @@ class NativeMountEngine(
                 ),
             )
             if (isQemuPidAlive(persisted.qemuPid)) {
-                val fd = connectUnixSocketOnce(persisted.ctrlSockPath)
+                val fd = if (persisted.ctrlFd >= 0) {
+                    persisted.ctrlFd
+                } else {
+                    connectUnixSocketOnce(persisted.ctrlSockPath)
+                }
                 if (fd >= 0) {
                     try {
                         writeSocketLine(fd, "UNMOUNT")
                         val buf = ByteArrayBuilder()
-                        val deadline = currentEpochMillis() + 12_000L
+                        val deadline = currentEpochMillis() + 4_000L
                         var lastSent = currentEpochMillis()
                         while (currentEpochMillis() < deadline && isQemuPidAlive(persisted.qemuPid)) {
-                            val line = readSocketLine(fd, buf, timeoutMs = 300)
+                            val line = readSocketLine(fd, buf, timeoutMs = 100)
                             if (line != null && line.trim() == "STATE:UNMOUNTED") break
                             val now = currentEpochMillis()
-                            if (now - lastSent >= 1_500L) {
+                            if (now - lastSent >= 400L) {
                                 writeSocketLine(fd, "UNMOUNT")
                                 lastSent = now
                             }
@@ -410,11 +440,13 @@ class NativeMountEngine(
                 }
                 repeat(20) {
                     if (!isQemuPidAlive(persisted.qemuPid)) return@repeat
-                    delay(250.milliseconds)
+                    delay(100.milliseconds)
                 }
                 if (isQemuPidAlive(persisted.qemuPid)) {
                     helper.killQemu(persisted.qemuPid)
                 }
+            } else if (persisted.ctrlFd >= 0) {
+                close(persisted.ctrlFd)
             }
             removeDesktopShortcut(persisted.desktopShortcut)
             NativeFs.remove(persisted.sessionDir)
@@ -936,7 +968,7 @@ class NativeMountEngine(
           </service>
         </service-group>
         EOF
-        avahi-daemon --no-drop-root -D >/tmp/avahi.log 2>&1 || true
+        avahi-daemon --no-drop-root -D 3>&- >/tmp/avahi.log 2>&1 || true
 
         adduser -D -H -s /sbin/nologin "${'$'}SMB_USER" 2>/dev/null || true
         if ! printf '%s\n%s\n' "${'$'}SMB_PASS" "${'$'}SMB_PASS" | smbpasswd -s -a "${'$'}SMB_USER" >/tmp/smbpasswd.log 2>&1; then
@@ -950,7 +982,7 @@ class NativeMountEngine(
         smbpasswd -e "${'$'}SMB_USER" >/dev/null 2>&1 || true
         SMB_PASS=""
 
-        smbd --foreground --no-process-group >/tmp/smbd.log 2>&1 &
+        smbd --foreground --no-process-group 3>&- >/tmp/smbd.log 2>&1 &
         SMBD_PID=${'$'}!
         SMB_UP=0
         for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
@@ -972,26 +1004,31 @@ class NativeMountEngine(
         echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
         send "STATE:SMB_READY"
 
+        # Keep fd 3 open so an active app delivers UNMOUNT in <1ms.
+        # If the app closes and later reconnects, probe in a subshell before re-opening fd 3
+        # so BusyBox ash never exits on ENXIO/EBUSY.
         while true; do
-          if IFS= read -r cmd <&3; then
+          cmd=""
+          if IFS= read -r cmd <&3 2>/dev/null; then
             cmd="${'$'}(printf '%s' "${'$'}cmd" | tr -d '\r')"
             if [ "${'$'}cmd" = "UNMOUNT" ]; then
-              avahi-daemon -k >/dev/null 2>&1 || true
-              kill "${'$'}SMBD_PID" 2>/dev/null || true
-              sleep 0.2
+              killall -9 smbd avahi-daemon 2>/dev/null || kill -9 "${'$'}SMBD_PID" 2>/dev/null || true
+              sleep 0.1
               sync
               umount /mnt/share 2>/dev/null || umount -l /mnt/share 2>/dev/null || true
-              [ "${'$'}MODE" = "LUKS" ] && cryptsetup luksClose ext4_vol 2>/dev/null || true
+              [ "${'$'}MODE" = "LUKS" ] && DM_UDEV_DISABLE_SYNC=1 cryptsetup luksClose ext4_vol 2>/dev/null || true
               sync
-              send "STATE:UNMOUNTED"
-              sleep 0.15
+              send "STATE:UNMOUNTED" 2>/dev/null || true
+              sleep 0.1
               poweroff -f
               exit 0
             fi
           else
             exec 3<&- 2>/dev/null || true
-            sleep 0.25
-            exec 3<>"${'$'}PORT" 2>/dev/null || true
+            sleep 0.2
+            if ( : <>"${'$'}PORT" ) 2>/dev/null; then
+              exec 3<>"${'$'}PORT"
+            fi
           fi
         done
     """.trimIndent() + "\n"

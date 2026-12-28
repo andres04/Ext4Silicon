@@ -49,6 +49,8 @@ final class NativeWindowManager: NSObject, NSWindowDelegate {
         id: String,
         title: String,
         vm: DetectionViewModel,
+        preferredWidth: CGFloat = 480,
+        minHeight: CGFloat = 240,
         content: Content,
         onClose: @escaping () -> Void
     ) {
@@ -59,6 +61,8 @@ final class NativeWindowManager: NSObject, NSWindowDelegate {
                 id: id,
                 title: title,
                 vm: vm,
+                preferredWidth: preferredWidth,
+                minHeight: minHeight,
                 content: content,
                 onClose: onClose
             )
@@ -79,6 +83,8 @@ final class NativeWindowManager: NSObject, NSWindowDelegate {
         id: String,
         title: String,
         vm: DetectionViewModel,
+        preferredWidth: CGFloat,
+        minHeight: CGFloat,
         content: Content,
         onClose: @escaping () -> Void
     ) {
@@ -93,25 +99,31 @@ final class NativeWindowManager: NSObject, NSWindowDelegate {
         }
 
         let host = NSHostingController(rootView: NativeDialogHostRoot(vm: vm, content: content))
-        host.sizingOptions = .preferredContentSize
+        // CRITICAL: Disable automatic preferredContentSize/intrinsicContentSize constraints!
+        // On macOS, `sizingOptions = .preferredContentSize` causes an infinite Auto Layout
+        // `updateViewConstraints` feedback loop -> NSGenericException / SIGTRAP crash when
+        // hosting views with resizable images or multiline wrapped text.
+        host.sizingOptions = []
+
+        let measured = host.sizeThatFits(in: CGSize(width: preferredWidth, height: 760))
+        let contentSize = NSSize(
+            width: max(preferredWidth, min(ceil(measured.width), 640)),
+            height: max(minHeight, min(ceil(measured.height), 720))
+        )
 
         let window = NativeDialogWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+            contentRect: NSRect(origin: .zero, size: contentSize),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
         window.title = title
         window.contentViewController = host
+        window.setContentSize(contentSize)
         window.isReleasedWhenClosed = false
         window.isExcludedFromWindowsMenu = true
         window.appearance = appearance
         window.delegate = self
-
-        let fitting = host.view.fittingSize
-        if fitting.width > 100 && fitting.height > 80 {
-            window.setContentSize(fitting)
-        }
         window.center()
 
         windows[id] = window
