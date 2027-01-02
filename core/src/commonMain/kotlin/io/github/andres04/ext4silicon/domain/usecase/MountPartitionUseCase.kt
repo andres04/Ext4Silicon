@@ -1,6 +1,8 @@
 package io.github.andres04.ext4silicon.domain.usecase
 
 import io.github.andres04.ext4silicon.domain.model.DiskPartition
+import io.github.andres04.ext4silicon.domain.model.EncryptionMode
+import io.github.andres04.ext4silicon.domain.model.MountErrorCode
 import io.github.andres04.ext4silicon.domain.model.MountProgress
 import io.github.andres04.ext4silicon.domain.repository.MountRepository
 import kotlinx.coroutines.flow.Flow
@@ -13,26 +15,30 @@ class MountPartitionUseCase(
         partition: DiskPartition,
         alpineIsoPath: String,
         luksPassphrase: CharArray?,
-        macAdminPassword: CharArray? = null,
+        encryptionMode: EncryptionMode = if (luksPassphrase != null) EncryptionMode.LUKS else EncryptionMode.NONE,
     ): Flow<MountProgress> {
         if (alpineIsoPath.isBlank()) {
             luksPassphrase?.fill('\u0000')
-            macAdminPassword?.fill('\u0000')
             return flowOf(
-                MountProgress.Failed("Primero descarga la imagen Alpine Linux (aarch64) para poder montar."),
+                MountProgress.Failed(
+                    message = "",
+                    errorCode = MountErrorCode.ALPINE_IMAGE_MISSING,
+                ),
             )
         }
-        if (luksPassphrase != null && luksPassphrase.isEmpty()) {
-            macAdminPassword?.fill('\u0000')
+        if (encryptionMode != EncryptionMode.NONE && (luksPassphrase == null || luksPassphrase.isEmpty())) {
             return flowOf(
-                MountProgress.WrongPassphrase("Ingresa la clave LUKS para desbloquear la partición."),
+                MountProgress.WrongPassphrase(
+                    message = "",
+                    errorCode = MountErrorCode.EMPTY_PASSPHRASE,
+                ),
             )
         }
         return mountRepository.mountPartition(
             partition = partition,
             alpineIsoPath = alpineIsoPath,
             luksPassphrase = luksPassphrase,
-            macAdminPassword = macAdminPassword,
+            encryptionMode = encryptionMode,
         )
     }
 }

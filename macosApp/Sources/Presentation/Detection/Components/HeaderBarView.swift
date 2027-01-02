@@ -40,16 +40,6 @@ struct HeaderBarView: View {
 
                 Spacer()
 
-                let count = vm.scanReport?.ext4Candidates.count ?? 0
-                Text(strings.candidateCountBadge(count))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(count > 0 ? colors.success : colors.textSecondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(count > 0 ? colors.successContainer : colors.surfaceElevated)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(count > 0 ? colors.success.opacity(0.4) : colors.border, lineWidth: 1))
-
                 Button(action: { vm.toggleThemeMode() }) {
                     Image(systemName: vm.themeMode == .dark ? "sun.max.fill" : "moon.fill")
                         .font(.system(size: 14, weight: .medium))

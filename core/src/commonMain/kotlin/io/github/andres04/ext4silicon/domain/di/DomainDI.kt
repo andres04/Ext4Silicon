@@ -7,6 +7,7 @@ import io.github.andres04.ext4silicon.domain.repository.MountRepository
 import io.github.andres04.ext4silicon.domain.repository.PreferencesRepository
 import io.github.andres04.ext4silicon.domain.repository.QemuRepository
 import io.github.andres04.ext4silicon.domain.usecase.AppendLogUseCase
+import io.github.andres04.ext4silicon.domain.usecase.ClassifyPartitionUseCase
 import io.github.andres04.ext4silicon.domain.usecase.DetectExt4DisksUseCase
 import io.github.andres04.ext4silicon.domain.usecase.DownloadAlpineImageUseCase
 import io.github.andres04.ext4silicon.domain.usecase.GetActiveMountSessionsUseCase
@@ -40,8 +41,14 @@ object DomainDI {
     fun provideInstallQemuUseCase(qemuRepository: QemuRepository): InstallQemuUseCase =
         InstallQemuUseCase(qemuRepository)
 
-    fun provideDetectExt4DisksUseCase(diskRepository: DiskRepository): DetectExt4DisksUseCase =
-        DetectExt4DisksUseCase(diskRepository)
+    fun provideClassifyPartitionUseCase(): ClassifyPartitionUseCase =
+        ClassifyPartitionUseCase()
+
+    fun provideDetectExt4DisksUseCase(
+        diskRepository: DiskRepository,
+        classifyPartitionUseCase: ClassifyPartitionUseCase,
+    ): DetectExt4DisksUseCase =
+        DetectExt4DisksUseCase(diskRepository, classifyPartitionUseCase)
 
     fun provideAppendLogUseCase(activityLogRepository: ActivityLogRepository): AppendLogUseCase =
         AppendLogUseCase(activityLogRepository)
@@ -80,7 +87,8 @@ val domainModule = module {
     factory { DomainDI.provideRemoveAlpineImageUseCase(get()) }
     factory { DomainDI.provideGetQemuStatusUseCase(get()) }
     factory { DomainDI.provideInstallQemuUseCase(get()) }
-    factory { DomainDI.provideDetectExt4DisksUseCase(get()) }
+    factory { DomainDI.provideClassifyPartitionUseCase() }
+    factory { DomainDI.provideDetectExt4DisksUseCase(get(), get()) }
     factory { DomainDI.provideAppendLogUseCase(get()) }
     factory { DomainDI.provideGetActiveMountSessionsUseCase(get()) }
     factory { DomainDI.provideProbePartitionEncryptionUseCase(get()) }

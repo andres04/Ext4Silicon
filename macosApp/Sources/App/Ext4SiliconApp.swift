@@ -5,7 +5,6 @@ enum WindowID {
     static let main = "main"
     static let setup = "setup"
     static let luks = "luks"
-    static let macAdmin = "mac-admin"
     static let fullDiskAccess = "full-disk-access"
     static let about = "about"
 }

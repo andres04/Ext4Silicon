@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_VERSION="${1:-1.0.0}"
+APP_VERSION="${1:-1.1.0}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 MACOS_APP_DIR="$ROOT_DIR/macosApp"
 HELPERS_DIR="$MACOS_APP_DIR/Helpers"
@@ -62,6 +62,7 @@ xcrun swiftc -O -parse-as-library \
 echo "==> 3/4 Bundling macOS resources & Info.plist..."
 cp "$RESOURCES_DIR/Ext4Silicon.icns" "$APP_BUNDLE/Contents/Resources/Ext4Silicon.icns"
 cp "$RESOURCES_DIR/macos_fda_permission.png" "$APP_BUNDLE/Contents/Resources/macos_fda_permission.png"
+cp "$RESOURCES_DIR/guest/alpine-guest-agent.sh" "$APP_BUNDLE/Contents/Resources/alpine-guest-agent.sh"
 
 cat <<EOF > "$APP_BUNDLE/Contents/Info.plist"
 <?xml version="1.0" encoding="UTF-8"?>

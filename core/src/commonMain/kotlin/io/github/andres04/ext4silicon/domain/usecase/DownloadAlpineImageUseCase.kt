@@ -21,11 +21,7 @@ class DownloadAlpineImageUseCase(
         }
 
         val release = alpineRepository.fetchLatestRelease().getOrElse { error ->
-            emit(
-                AlpineDownloadStatus.Failed(
-                    message = error.message ?: "No se pudo consultar la última versión de Alpine Linux.",
-                ),
-            )
+            emit(AlpineDownloadStatus.Failed(message = error.message.orEmpty()))
             return@flow
         }
 

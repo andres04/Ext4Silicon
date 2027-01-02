@@ -1,31 +1,78 @@
 package io.github.andres04.ext4silicon.domain.model
 
-enum class DiskConnectionType(val label: String) {
-    USB("USB"),
-    THUNDERBOLT("Thunderbolt"),
-    NVME("NVMe"),
-    SATA("SATA"),
-    INTERNAL("Local"),
-    UNKNOWN("Desconocido"),
+enum class DiskConnectionType {
+    USB,
+    THUNDERBOLT,
+    NVME,
+    SATA,
+    INTERNAL,
+    UNKNOWN,
 }
 
-enum class DetectionMethod(val label: String) {
-    SUPERBLOCK_EXT4("Superbloque ext4 (0xEF53)"),
-    SUPERBLOCK_LUKS("Cabecera LUKS"),
-    DISKUTIL_LINUX_GPT("Tabla GPT (Linux)"),
-    DISKUTIL_LINUX_MBR("Tabla MBR (Linux)"),
-    DISKUTIL_FS_HINT("Tipo reportado por diskutil"),
-    EXTERNAL_UNRECOGNIZED("Partición externa sin montar"),
-    PERMISSION_REQUIRED("Requiere permiso de lectura cruda"),
-    OTHER("Otro sistema"),
+enum class KnownFilesystem(val id: String) {
+    EXT4("ext4"),
+    EXT3("ext3"),
+    EXT2("ext2"),
+    BTRFS("btrfs"),
+    XFS("xfs"),
+    F2FS("f2fs"),
+    LVM2("lvm2"),
+    NTFS("ntfs"),
+    ;
+
+    companion object {
+        fun fromId(raw: String?): KnownFilesystem? {
+            val normalized = raw?.trim()?.lowercase() ?: return null
+            return entries.firstOrNull { it.id == normalized }
+        }
+    }
 }
 
-enum class Ext4CandidateStatus(val label: String) {
-    CONFIRMED_EXT4("ext4 confirmado"),
-    POSSIBLE_LUKS("Disco cifrado (LUKS)"),
-    LINUX_PARTITION("Partición Linux (ext4/cifrado)"),
-    UNRECOGNIZED_EXTERNAL("Candidato externo sin formato macOS"),
-    NON_LINUX("No Linux"),
+enum class DetectionMethod {
+    SUPERBLOCK_EXT4,
+    SUPERBLOCK_EXT2_EXT3,
+    SUPERBLOCK_BTRFS,
+    SUPERBLOCK_XFS,
+    SUPERBLOCK_F2FS,
+    SUPERBLOCK_LVM2,
+    SUPERBLOCK_NTFS,
+    SUPERBLOCK_LUKS,
+    SUPERBLOCK_BITLOCKER,
+    DISKUTIL_LINUX_GPT,
+    DISKUTIL_LINUX_MBR,
+    DISKUTIL_FS_HINT,
+    EXTERNAL_UNRECOGNIZED,
+    PERMISSION_REQUIRED,
+    OTHER,
+}
+
+enum class Ext4CandidateStatus {
+    CONFIRMED_EXT4,
+    CONFIRMED_LINUX_FS,
+    CONFIRMED_NTFS,
+    POSSIBLE_LUKS,
+    POSSIBLE_BITLOCKER,
+    LINUX_PARTITION,
+    UNRECOGNIZED_EXTERNAL,
+    NON_LINUX,
+}
+
+enum class PartitionClassificationReason {
+    SUPERBLOCK_VERIFIED,
+    FILESYSTEM_HINT,
+    EXTERNAL_NTFS_READ_WRITE,
+    GPT_LINUX_LUKS,
+    GPT_LINUX_ROOT_ARM64,
+    GPT_LINUX_ROOT_X64,
+    GPT_LINUX_HOME,
+    GPT_LINUX_VAR,
+    GPT_LINUX_BOOT,
+    GPT_LINUX_FILESYSTEM,
+    GPT_LINUX_LVM,
+    MBR_LINUX,
+    EXTERNAL_UNMOUNTED_POTENTIAL_ENCRYPTED,
+    EXTERNAL_UNMOUNTED_UNKNOWN,
+    NON_LINUX,
 }
 
 data class DiskPartition(
@@ -47,7 +94,7 @@ data class DiskPartition(
     val connectionType: DiskConnectionType,
     val status: Ext4CandidateStatus,
     val detectionMethod: DetectionMethod,
-    val statusReason: String,
+    val classificationReason: PartitionClassificationReason,
 ) {
     val isExt4Candidate: Boolean
         get() = status != Ext4CandidateStatus.NON_LINUX

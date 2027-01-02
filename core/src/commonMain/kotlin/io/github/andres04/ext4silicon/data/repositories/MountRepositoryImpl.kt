@@ -3,6 +3,8 @@ package io.github.andres04.ext4silicon.data.repositories
 import io.github.andres04.ext4silicon.data.datasource.MountEngine
 import io.github.andres04.ext4silicon.data.ioDispatcher
 import io.github.andres04.ext4silicon.domain.model.DiskPartition
+import io.github.andres04.ext4silicon.domain.model.EncryptionMode
+import io.github.andres04.ext4silicon.domain.model.MountErrorCode
 import io.github.andres04.ext4silicon.domain.model.MountProgress
 import io.github.andres04.ext4silicon.domain.model.MountSession
 import io.github.andres04.ext4silicon.domain.model.PartitionEncryptionProbe
@@ -19,31 +21,29 @@ class MountRepositoryImpl(
 
     override suspend fun getActiveSessions(): List<MountSession> = mountEngine.getActiveSessions()
 
-    override suspend fun probeEncryption(
-        partition: DiskPartition,
-        macAdminPassword: CharArray?,
-    ): Result<PartitionEncryptionProbe> {
-        return mountEngine.probeEncryption(partition, macAdminPassword)
+    override suspend fun probeEncryption(partition: DiskPartition): Result<PartitionEncryptionProbe> {
+        return mountEngine.probeEncryption(partition)
     }
 
     override fun mountPartition(
         partition: DiskPartition,
         alpineIsoPath: String,
         luksPassphrase: CharArray?,
-        macAdminPassword: CharArray?,
+        encryptionMode: EncryptionMode,
     ): Flow<MountProgress> = channelFlow {
         mountEngine.mountPartition(
             partition = partition,
             alpineIsoPath = alpineIsoPath,
             luksPassphrase = luksPassphrase,
-            macAdminPassword = macAdminPassword,
+            encryptionMode = encryptionMode,
             onProgress = { progress -> send(progress) },
         )
     }.catch { error ->
         if (error is CancellationException) throw error
         emit(
             MountProgress.Failed(
-                message = error.message ?: "Error inesperado durante el montaje.",
+                message = error.message ?: "Unexpected error while mounting partition.",
+                errorCode = MountErrorCode.UNEXPECTED_MOUNT_ERROR,
             ),
         )
     }.flowOn(ioDispatcher)
@@ -57,7 +57,8 @@ class MountRepositoryImpl(
         if (error is CancellationException) throw error
         emit(
             MountProgress.Failed(
-                message = error.message ?: "Error inesperado al desmontar la unidad.",
+                message = error.message ?: "Unexpected error while unmounting volume.",
+                errorCode = MountErrorCode.UNEXPECTED_UNMOUNT_ERROR,
             ),
         )
     }.flowOn(ioDispatcher)

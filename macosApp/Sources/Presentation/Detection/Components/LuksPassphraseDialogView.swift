@@ -16,9 +16,20 @@ struct LuksPassphraseDialogView: View {
                     .foregroundColor(colors.primary)
                     .font(.system(size: 20))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(strings.luksDialogTitle)
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(colors.textPrimary)
+                    HStack(spacing: 8) {
+                        Text(strings.luksDialogTitle)
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(colors.textPrimary)
+                        if !vm.luksDialogMode.badgeLabel.isEmpty {
+                            Text(vm.luksDialogMode.badgeLabel)
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundColor(colors.primary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(colors.primaryContainer)
+                                .clipShape(Capsule())
+                        }
+                    }
                     Text("\(partition.displayTitle) (\(partition.rawDeviceNode))")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundColor(colors.textSecondary)
@@ -34,6 +45,16 @@ struct LuksPassphraseDialogView: View {
                 Text(strings.luksSecurityNote)
                     .font(.system(size: 13))
                     .foregroundColor(colors.textPrimary)
+
+                if vm.luksDialogMode == .bitlocker {
+                    Text(strings.bitlockerHint)
+                        .font(.system(size: 11))
+                        .foregroundColor(colors.textSecondary)
+                } else if vm.luksDialogMode == .veracrypt {
+                    Text(strings.veracryptHint)
+                        .font(.system(size: 11))
+                        .foregroundColor(colors.textSecondary)
+                }
 
                 HStack(spacing: 8) {
                     Group {
@@ -71,6 +92,17 @@ struct LuksPassphraseDialogView: View {
             Divider().overlay(colors.border)
 
             HStack {
+                if vm.luksDialogMode == .veracrypt {
+                    Button(action: {
+                        vm.mountWithoutPassphraseFromDialog()
+                    }) {
+                        Text(strings.actionMountWithoutPassword)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(colors.textSecondary)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
                 Spacer()
                 Button(action: {
                     vm.dismissLuksDialog()

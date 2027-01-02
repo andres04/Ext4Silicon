@@ -11,9 +11,8 @@ import io.github.andres04.ext4silicon.domain.model.AppLanguage
 import io.github.andres04.ext4silicon.domain.model.AppThemeMode
 import io.github.andres04.ext4silicon.domain.model.DiskPartition
 import io.github.andres04.ext4silicon.domain.model.DiskScanReport
+import io.github.andres04.ext4silicon.domain.model.EncryptionMode
 import io.github.andres04.ext4silicon.domain.model.FullDiskAccessRequiredException
-import io.github.andres04.ext4silicon.domain.model.InvalidMacAdminPasswordException
-import io.github.andres04.ext4silicon.domain.model.MacAdminPasswordRequiredException
 import io.github.andres04.ext4silicon.domain.model.MountProgress
 import io.github.andres04.ext4silicon.domain.model.MountSession
 import io.github.andres04.ext4silicon.domain.model.QemuInstallStatus
@@ -70,7 +69,7 @@ class CoreSwiftBridge(
         val deviceIdentifier: String? = null,
         val alpineIsoPath: String? = null,
         val luksPassphraseBase64: String? = null,
-        val macAdminPasswordBase64: String? = null,
+        val encryptionMode: String? = null,
         val volumePath: String? = null,
         val code: String? = null,
         val timestamp: String? = null,
@@ -118,6 +117,7 @@ class CoreSwiftBridge(
         val smbPort: Int,
         val isEncrypted: Boolean,
         val isReadOnly: Boolean,
+        val filesystemType: String = "ext4",
     )
 
     @Serializable
@@ -172,6 +172,7 @@ class CoreSwiftBridge(
         val isVolumeBusy: Boolean? = null,
         val reason: String? = null,
         val rawDetails: String? = null,
+        val errorCode: String? = null,
         val error: String? = null,
     )
 
@@ -337,35 +338,25 @@ class CoreSwiftBridge(
                     emit(BridgeEvent(id = req.id, event = "probe_error", deviceIdentifier = devId, error = "Partition not found: $devId"))
                     return
                 }
-                val adminPass = decodeSecret(req.macAdminPasswordBase64)
                 activeOpJob = scope.launch {
-                    try {
-                        probePartition(partition, adminPass).onSuccess { probe ->
-                            emit(BridgeEvent(id = req.id, event = "probe_result", deviceIdentifier = devId, probeResult = probe.name))
-                        }.onFailure { err ->
-                            when (err) {
-                                is CancellationException -> emit(BridgeEvent(id = req.id, event = "canceled"))
-                                is FullDiskAccessRequiredException -> emit(
-                                    BridgeEvent(
-                                        id = req.id,
-                                        event = "probe_error",
-                                        deviceIdentifier = devId,
-                                        requiresFullDiskAccess = true,
-                                        rawDetails = err.rawDetails,
-                                        error = err.message,
-                                    ),
-                                )
-                                is MacAdminPasswordRequiredException -> emit(
-                                    BridgeEvent(id = req.id, event = "probe_need_admin", deviceIdentifier = devId, reason = err.reason),
-                                )
-                                is InvalidMacAdminPasswordException -> emit(
-                                    BridgeEvent(id = req.id, event = "probe_invalid_admin", deviceIdentifier = devId, error = err.message),
-                                )
-                                else -> emit(BridgeEvent(id = req.id, event = "probe_error", deviceIdentifier = devId, error = err.message ?: "Probe failed"))
-                            }
+                    probePartition(partition).onSuccess { probe ->
+                        emit(BridgeEvent(id = req.id, event = "probe_result", deviceIdentifier = devId, probeResult = probe.name))
+                    }.onFailure { err ->
+                        when (err) {
+                            is CancellationException -> emit(BridgeEvent(id = req.id, event = "canceled"))
+                            is FullDiskAccessRequiredException -> emit(
+                                BridgeEvent(
+                                    id = req.id,
+                                    event = "probe_error",
+                                    deviceIdentifier = devId,
+                                    requiresFullDiskAccess = true,
+                                    rawDetails = err.rawDetails,
+                                    errorCode = "FULL_DISK_ACCESS_REQUIRED",
+                                    error = err.message,
+                                ),
+                            )
+                            else -> emit(BridgeEvent(id = req.id, event = "probe_error", deviceIdentifier = devId, error = err.message ?: "Probe failed"))
                         }
-                    } finally {
-                        adminPass?.fill('\u0000')
                     }
                 }
             }
@@ -379,11 +370,17 @@ class CoreSwiftBridge(
                     return
                 }
                 val luksPass = decodeSecret(req.luksPassphraseBase64)
-                val adminPass = decodeSecret(req.macAdminPasswordBase64)
                 val isoPath = req.alpineIsoPath.orEmpty()
+                val encMode = when (req.encryptionMode?.uppercase()) {
+                    "LUKS" -> EncryptionMode.LUKS
+                    "BITLOCKER" -> EncryptionMode.BITLOCKER
+                    "VERACRYPT" -> EncryptionMode.VERACRYPT
+                    "NONE", "PLAIN" -> EncryptionMode.NONE
+                    else -> if (luksPass != null) EncryptionMode.LUKS else EncryptionMode.NONE
+                }
                 activeOpJob = scope.launch {
                     try {
-                        mountPartition(partition, isoPath, luksPass, adminPass).collect { progress ->
+                        mountPartition(partition, isoPath, luksPass, encMode).collect { progress ->
                             when (progress) {
                                 is MountProgress.Step -> emit(
                                     BridgeEvent(
@@ -403,13 +400,14 @@ class CoreSwiftBridge(
                                     emit(BridgeEvent(id = req.id, event = "mount_progress", deviceIdentifier = devId, progressKind = "MOUNTED", session = progress.session.toDto()))
                                 }
                                 is MountProgress.WrongPassphrase -> emit(
-                                    BridgeEvent(id = req.id, event = "mount_progress", deviceIdentifier = devId, progressKind = "WRONG_PASSPHRASE", error = progress.message),
-                                )
-                                is MountProgress.MacAdminPasswordRequired -> emit(
-                                    BridgeEvent(id = req.id, event = "mount_progress", deviceIdentifier = devId, progressKind = "NEED_ADMIN", reason = progress.reason),
-                                )
-                                is MountProgress.InvalidMacAdminPassword -> emit(
-                                    BridgeEvent(id = req.id, event = "mount_progress", deviceIdentifier = devId, progressKind = "INVALID_ADMIN", error = progress.message),
+                                    BridgeEvent(
+                                        id = req.id,
+                                        event = "mount_progress",
+                                        deviceIdentifier = devId,
+                                        progressKind = "WRONG_PASSPHRASE",
+                                        errorCode = progress.errorCode.name,
+                                        error = progress.message,
+                                    ),
                                 )
                                 is MountProgress.Failed -> emit(
                                     BridgeEvent(
@@ -417,6 +415,7 @@ class CoreSwiftBridge(
                                         event = "mount_progress",
                                         deviceIdentifier = devId,
                                         progressKind = "FAILED",
+                                        errorCode = progress.errorCode.name,
                                         error = progress.message,
                                         requiresFullDiskAccess = progress.requiresFullDiskAccess,
                                         requiresQemuInstall = progress.requiresQemuInstall,
@@ -430,7 +429,6 @@ class CoreSwiftBridge(
                         emit(BridgeEvent(id = req.id, event = "canceled"))
                     } finally {
                         luksPass?.fill('\u0000')
-                        adminPass?.fill('\u0000')
                     }
                 }
             }
@@ -470,6 +468,7 @@ class CoreSwiftBridge(
                                         event = "unmount_progress",
                                         deviceIdentifier = devId,
                                         progressKind = "FAILED",
+                                        errorCode = progress.errorCode.name,
                                         error = progress.message,
                                         isVolumeBusy = progress.isVolumeBusy,
                                     ),
@@ -550,7 +549,7 @@ class CoreSwiftBridge(
         connectionType = connectionType.name,
         status = status.name,
         detectionMethod = detectionMethod.name,
-        statusReason = statusReason,
+        statusReason = classificationReason.name,
         isExt4Candidate = isExt4Candidate,
     )
 
@@ -570,6 +569,7 @@ class CoreSwiftBridge(
         smbPort = smbPort,
         isEncrypted = isEncrypted,
         isReadOnly = isReadOnly,
+        filesystemType = filesystemType,
     )
 
     private fun AlpineDownloadStatus.toDto(): AlpineStatusDto = when (this) {

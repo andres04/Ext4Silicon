@@ -42,10 +42,13 @@ class NativePrivilegedHelperClient {
         val ovlDir: String? = null,
         val readOnly: Boolean? = null,
         val ctrlSockPath: String? = null,
+        val qmpSockPath: String? = null,
         val pidFilePath: String? = null,
         val logFilePath: String? = null,
         val pkgCachePath: String? = null,
         val pkgCacheReadOnly: Boolean? = null,
+        val slotId: String? = null,
+        val lun: Int? = null,
         val pid: Long? = null,
     )
 
@@ -54,13 +57,25 @@ class NativePrivilegedHelperClient {
         val ok: Boolean = false,
         val version: String? = null,
         val probe: String? = null,
+        val label: String? = null,
         val pid: Long? = null,
         val code: String? = null,
         val error: String? = null,
     )
 
+    data class ProbePartitionInfo(
+        val probe: PartitionEncryptionProbe,
+        val label: String? = null,
+    )
+
     data class LaunchQemuResult(
         val pid: Long? = null,
+        val error: String? = null,
+        val requiresFullDiskAccess: Boolean = false,
+    )
+
+    data class AttachDiskResult(
+        val ok: Boolean = false,
         val error: String? = null,
         val requiresFullDiskAccess: Boolean = false,
     )
@@ -190,12 +205,38 @@ class NativePrivilegedHelperClient {
                 }
                 throw IllegalStateException(resp.error ?: "Privileged helper probe failed.")
             }
-            when (resp.probe) {
-                "LUKS_ENCRYPTED" -> PartitionEncryptionProbe.LUKS_ENCRYPTED
-                "PLAIN_EXT4" -> PartitionEncryptionProbe.PLAIN_EXT4
-                else -> PartitionEncryptionProbe.UNKNOWN
-            }
+            parseProbeToken(resp.probe)
         }
+    }
+
+    /**
+     * Read-only superblock & volume label probe used during disk scanning when the privileged helper
+     * is already installed and has Full Disk Access. Never triggers an authorization prompt or returns raw disk bytes.
+     */
+    suspend fun probePartitionSilentIfInstalled(rawDeviceNode: String): ProbePartitionInfo? = withContext(Dispatchers.IO) {
+        if (!NativeFs.exists(HELPER_SOCKET_PATH)) return@withContext null
+        runCatching {
+            val resp = sendRequest(HelperRequest(action = "probe", deviceNode = rawDeviceNode))
+            if (!resp.ok) return@runCatching null
+            ProbePartitionInfo(
+                probe = parseProbeToken(resp.probe),
+                label = resp.label?.trim()?.takeIf { it.isNotEmpty() },
+            )
+        }.getOrNull()
+    }
+
+    private fun parseProbeToken(token: String?): PartitionEncryptionProbe = when (token) {
+        "LUKS_ENCRYPTED" -> PartitionEncryptionProbe.LUKS_ENCRYPTED
+        "BITLOCKER_ENCRYPTED" -> PartitionEncryptionProbe.BITLOCKER_ENCRYPTED
+        "PLAIN_EXT4" -> PartitionEncryptionProbe.PLAIN_EXT4
+        "PLAIN_EXT3" -> PartitionEncryptionProbe.PLAIN_EXT3
+        "PLAIN_EXT2" -> PartitionEncryptionProbe.PLAIN_EXT2
+        "PLAIN_BTRFS" -> PartitionEncryptionProbe.PLAIN_BTRFS
+        "PLAIN_XFS" -> PartitionEncryptionProbe.PLAIN_XFS
+        "PLAIN_F2FS" -> PartitionEncryptionProbe.PLAIN_F2FS
+        "PLAIN_LVM2" -> PartitionEncryptionProbe.PLAIN_LVM2
+        "PLAIN_NTFS" -> PartitionEncryptionProbe.PLAIN_NTFS
+        else -> PartitionEncryptionProbe.UNKNOWN
     }
 
     suspend fun launchQemu(
@@ -204,9 +245,8 @@ class NativePrivilegedHelperClient {
         initramfsPath: String,
         isoPath: String,
         ovlDir: String,
-        deviceNode: String,
-        readOnly: Boolean,
         ctrlSockPath: String,
+        qmpSockPath: String,
         pidFilePath: String,
         logFilePath: String,
         pkgCachePath: String?,
@@ -221,9 +261,8 @@ class NativePrivilegedHelperClient {
                     initramfsPath = initramfsPath,
                     isoPath = isoPath,
                     ovlDir = ovlDir,
-                    deviceNode = deviceNode,
-                    readOnly = readOnly,
                     ctrlSockPath = ctrlSockPath,
+                    qmpSockPath = qmpSockPath,
                     pidFilePath = pidFilePath,
                     logFilePath = logFilePath,
                     pkgCachePath = pkgCachePath,
@@ -243,6 +282,47 @@ class NativePrivilegedHelperClient {
                     resp.error.orEmpty().contains("Operation not permitted", ignoreCase = true),
             )
         }
+    }
+
+    suspend fun attachDisk(
+        qmpSockPath: String,
+        deviceNode: String,
+        readOnly: Boolean,
+        slotId: String,
+        lun: Int,
+    ): AttachDiskResult = withContext(Dispatchers.IO) {
+        val resp = runCatching {
+            sendRequest(
+                HelperRequest(
+                    action = "attach_disk",
+                    qmpSockPath = qmpSockPath,
+                    deviceNode = deviceNode,
+                    readOnly = readOnly,
+                    slotId = slotId,
+                    lun = lun,
+                ),
+            )
+        }.getOrElse { err ->
+            return@withContext AttachDiskResult(error = err.message ?: "Failed to contact privileged helper.")
+        }
+
+        if (resp.ok) {
+            AttachDiskResult(ok = true)
+        } else {
+            AttachDiskResult(
+                ok = false,
+                error = resp.error ?: "Failed to hot-plug disk into Alpine microVM.",
+                requiresFullDiskAccess = resp.code == "FDA_REQUIRED" ||
+                    resp.error.orEmpty().contains("Operation not permitted", ignoreCase = true),
+            )
+        }
+    }
+
+    suspend fun detachDisk(qmpSockPath: String, slotId: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            sendRequest(HelperRequest(action = "detach_disk", qmpSockPath = qmpSockPath, slotId = slotId))
+        }
+        Unit
     }
 
     suspend fun cleanupOrphan(deviceNode: String) = withContext(Dispatchers.IO) {
@@ -317,7 +397,7 @@ class NativePrivilegedHelperClient {
     }
 
     companion object {
-        const val EXPECTED_HELPER_VERSION = "1.0.4"
+        const val EXPECTED_HELPER_VERSION = "2.1.1"
         const val APP_BUNDLE_ID = "io.github.andres04.ext4silicon"
         const val HELPER_LABEL = "io.github.andres04.ext4silicon.helper"
         const val LEGACY_INSTALLED_HELPER_PATH = "/Library/PrivilegedHelperTools/io.github.andres04.ext4silicon.helper"

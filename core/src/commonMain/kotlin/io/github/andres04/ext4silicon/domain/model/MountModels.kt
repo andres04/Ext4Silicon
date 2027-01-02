@@ -1,9 +1,24 @@
 package io.github.andres04.ext4silicon.domain.model
 
-enum class PartitionEncryptionProbe {
-    PLAIN_EXT4,
-    LUKS_ENCRYPTED,
-    UNKNOWN,
+enum class EncryptionMode {
+    NONE,
+    LUKS,
+    BITLOCKER,
+    VERACRYPT,
+}
+
+enum class PartitionEncryptionProbe(val filesystemLabel: String? = null) {
+    PLAIN_EXT4(KnownFilesystem.EXT4.id),
+    PLAIN_EXT3(KnownFilesystem.EXT3.id),
+    PLAIN_EXT2(KnownFilesystem.EXT2.id),
+    PLAIN_BTRFS(KnownFilesystem.BTRFS.id),
+    PLAIN_XFS(KnownFilesystem.XFS.id),
+    PLAIN_F2FS(KnownFilesystem.F2FS.id),
+    PLAIN_LVM2(KnownFilesystem.LVM2.id),
+    PLAIN_NTFS(KnownFilesystem.NTFS.id),
+    LUKS_ENCRYPTED(null),
+    BITLOCKER_ENCRYPTED(null),
+    UNKNOWN(null),
 }
 
 enum class MountStepKey {
@@ -25,6 +40,24 @@ enum class MountStepKey {
     CUSTOM,
 }
 
+/**
+ * Typed domain error codes so the presentation layer can localize user-facing messages
+ * across all supported languages instead of relying on hardcoded domain strings.
+ */
+enum class MountErrorCode {
+    ALPINE_IMAGE_MISSING,
+    EMPTY_PASSPHRASE,
+    INVALID_PASSPHRASE,
+    INVALID_DEVICE_NODE,
+    QEMU_NOT_INSTALLED,
+    VOLUME_BUSY,
+    FULL_DISK_ACCESS_REQUIRED,
+    VM_CONTROL_UNREACHABLE,
+    UNEXPECTED_MOUNT_ERROR,
+    UNEXPECTED_UNMOUNT_ERROR,
+    CUSTOM,
+}
+
 class FullDiskAccessRequiredException(
     val deviceNode: String,
     val rawDetails: String,
@@ -32,14 +65,6 @@ class FullDiskAccessRequiredException(
     "macOS blocked access to $deviceNode (Operation not permitted). " +
         "Enable Full Disk Access in System Settings -> Privacy & Security.",
 )
-
-class MacAdminPasswordRequiredException(
-    val reason: String,
-) : Exception(reason)
-
-class InvalidMacAdminPasswordException(
-    message: String = "Incorrect macOS administrator password.",
-) : Exception(message)
 
 data class MountSession(
     val deviceIdentifier: String,
@@ -49,6 +74,7 @@ data class MountSession(
     val smbPort: Int,
     val isEncrypted: Boolean,
     val isReadOnly: Boolean,
+    val filesystemType: String = KnownFilesystem.EXT4.id,
 )
 
 sealed interface MountProgress {
@@ -61,9 +87,12 @@ sealed interface MountProgress {
     ) : MountProgress
 
     data class Mounted(val session: MountSession) : MountProgress
-    data class WrongPassphrase(val message: String) : MountProgress
-    data class MacAdminPasswordRequired(val reason: String) : MountProgress
-    data class InvalidMacAdminPassword(val message: String) : MountProgress
+
+    data class WrongPassphrase(
+        val message: String,
+        val errorCode: MountErrorCode = MountErrorCode.INVALID_PASSPHRASE,
+    ) : MountProgress
+
     data class Unmounting(
         val detail: String,
         val key: MountStepKey = MountStepKey.CUSTOM,
@@ -73,8 +102,10 @@ sealed interface MountProgress {
     ) : MountProgress
 
     data object Unmounted : MountProgress
+
     data class Failed(
         val message: String,
+        val errorCode: MountErrorCode = MountErrorCode.CUSTOM,
         val requiresFullDiskAccess: Boolean = false,
         val requiresQemuInstall: Boolean = false,
         val isVolumeBusy: Boolean = false,

@@ -152,7 +152,6 @@ final class NativeWindowManager: NSObject, NSWindowDelegate {
     func updateTitles(strings: AppStrings) {
         windows[WindowID.setup]?.title = strings.setupDialogTitle
         windows[WindowID.luks]?.title = strings.luksDialogTitle
-        windows[WindowID.macAdmin]?.title = strings.macAdminDialogTitle
         windows[WindowID.fullDiskAccess]?.title = strings.fdaDialogTitle
         windows[WindowID.about]?.title = strings.aboutDialogTitle
     }

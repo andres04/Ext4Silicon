@@ -27,6 +27,7 @@ struct BridgeEventPayload: Decodable, Sendable {
     let isVolumeBusy: Bool?
     let reason: String?
     let rawDetails: String?
+    let errorCode: String?
     let error: String?
 }
 
@@ -37,7 +38,7 @@ struct BridgeCommandPayload: Encodable {
     var deviceIdentifier: String? = nil
     var alpineIsoPath: String? = nil
     var luksPassphraseBase64: String? = nil
-    var macAdminPasswordBase64: String? = nil
+    var encryptionMode: String? = nil
     var volumePath: String? = nil
     var code: String? = nil
     var timestamp: String? = nil

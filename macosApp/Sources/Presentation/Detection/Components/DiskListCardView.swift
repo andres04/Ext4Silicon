@@ -13,7 +13,13 @@ struct DiskListCardView: View {
                     .foregroundColor(colors.primary)
                     .font(.system(size: 15))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(vm.showAllPartitions ? strings.diskListTitleAll : strings.diskListTitleCandidates)
+                    let candidates = vm.scanReport?.ext4Candidates ?? []
+                    let hasNtfs = candidates.contains { $0.status == "CONFIRMED_NTFS" }
+                    let baseTitle = hasNtfs ? strings.diskListTitleCandidatesWithNtfs : strings.diskListTitleCandidates
+                    let titleText = vm.showAllPartitions
+                        ? strings.diskListTitleAll
+                        : (vm.scanReport != nil ? "\(baseTitle): \(candidates.count)" : baseTitle)
+                    Text(titleText)
                         .font(.system(size: 15, weight: .bold))
                         .foregroundColor(colors.textPrimary)
                     if let report = vm.scanReport {
@@ -126,6 +132,39 @@ private struct PartitionRowCardView: View {
                         .background(colors.successContainer)
                         .clipShape(Capsule())
                         .overlay(Capsule().stroke(colors.success.opacity(0.45), lineWidth: 1))
+                } else if partition.status == "CONFIRMED_NTFS" {
+                    Text(strings.statusNtfsReadWrite)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(colors.warning)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(colors.warningContainer)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(colors.warning.opacity(0.45), lineWidth: 1))
+                } else if partition.status == "POSSIBLE_LUKS" || partition.status == "POSSIBLE_BITLOCKER" {
+                    HStack(spacing: 4) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9.5))
+                        Text(partition.status == "POSSIBLE_BITLOCKER" ? "BitLocker" : "LUKS")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundColor(colors.warning)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(colors.warningContainer)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(colors.warning.opacity(0.45), lineWidth: 1))
+                } else if partition.status == "CONFIRMED_EXT4" || partition.status == "CONFIRMED_LINUX_FS",
+                          let fs = partition.filesystemType, !fs.isEmpty
+                {
+                    Text(fs.uppercased())
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(colors.primary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(colors.primaryContainer)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(colors.primary.opacity(0.35), lineWidth: 1))
                 } else if partition.isExt4Candidate {
                     Text(strings.statusLinuxPartition)
                         .font(.system(size: 11, weight: .semibold))
@@ -139,7 +178,10 @@ private struct PartitionRowCardView: View {
 
             HStack(spacing: 6) {
                 ChipBadge(text: partition.isInternal ? strings.chipLocal : strings.externalChip(partition.connectionType), colors: colors)
-                if let content = partition.contentType, !content.isEmpty {
+                if let fs = (session?.filesystemType ?? partition.filesystemType), !fs.isEmpty {
+                    ChipBadge(text: fs.uppercased(), colors: colors)
+                }
+                if let content = readableContentType(partition.contentType), !content.isEmpty {
                     ChipBadge(text: content, colors: colors)
                 }
                 if let session {
@@ -234,6 +276,22 @@ private struct PartitionRowCardView: View {
             RoundedRectangle(cornerRadius: 11)
                 .stroke(session != nil ? colors.success.opacity(0.55) : colors.border, lineWidth: 1)
         )
+    }
+}
+
+private func readableContentType(_ raw: String?) -> String? {
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+        return nil
+    }
+    switch trimmed.uppercased() {
+    case "CA7D7CCB-63ED-4C53-861C-1742536059CC":
+        return "Linux LUKS"
+    case "E6D6D379-F507-44C2-A23C-238F2A3DF928":
+        return "Linux LVM"
+    case "0FC63DAF-8483-4772-8E79-3D69D8477DE4":
+        return "Linux Filesystem"
+    default:
+        return trimmed
     }
 }
 

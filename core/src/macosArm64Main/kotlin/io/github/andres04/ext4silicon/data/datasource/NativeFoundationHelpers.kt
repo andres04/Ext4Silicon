@@ -12,13 +12,17 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import platform.posix.AF_UNIX
+import platform.posix.SIGKILL
 import platform.posix.SOCK_STREAM
 import platform.posix.SOL_SOCKET
 import platform.posix.SO_RCVTIMEO
 import platform.posix.SO_SNDTIMEO
 import platform.posix.close
 import platform.posix.connect
+import platform.posix.kill
 import platform.posix.setsockopt
 import platform.posix.sockaddr
 import platform.posix.socket
@@ -50,6 +54,7 @@ import platform.darwin.dispatch_time
 import platform.darwin.DISPATCH_TIME_NOW
 import platform.posix.memcpy
 import platform.posix.usleep
+import kotlin.time.Duration.Companion.milliseconds
 
 internal data class NativeCommandResult(
     val exitCode: Int,
@@ -223,6 +228,95 @@ internal object NativeProcess {
         }
 
         dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 2_000_000_000L))
+        return NativeCommandResult(
+            exitCode = if (timedOut) -2 else task.terminationStatus,
+            stdoutBytes = outData,
+            stderrBytes = if (timedOut) "Timed out running $executable".encodeToByteArray() else errData,
+        )
+    }
+
+    /**
+     * Coroutine-friendly process runner that terminates the child process immediately on
+     * coroutine cancellation (never blocks `Mutex` or hangs after the user clicks Cancel).
+     */
+    suspend fun runCancellable(
+        executable: String,
+        arguments: List<String>,
+        stdinBytes: ByteArray? = null,
+        timeoutSeconds: Long = 15L,
+    ): NativeCommandResult {
+        val task = NSTask()
+        task.executableURL = NSURL.fileURLWithPath(executable)
+        task.arguments = arguments
+
+        val outPipe = NSPipe()
+        val errPipe = NSPipe()
+        task.standardOutput = outPipe
+        task.standardError = errPipe
+
+        val inPipe = if (stdinBytes != null) {
+            NSPipe().also { task.standardInput = it }
+        } else {
+            task.standardInput = NSFileHandle.fileHandleWithNullDevice()
+            null
+        }
+
+        val launched = runCatching {
+            task.launchAndReturnError(null)
+        }.getOrDefault(false)
+        if (!launched) {
+            return NativeCommandResult(-1, ByteArray(0), "Failed to launch $executable".encodeToByteArray())
+        }
+
+        if (inPipe != null && stdinBytes != null) {
+            inPipe.fileHandleForWriting.writeData(stdinBytes.toNSData(), error = null)
+            inPipe.fileHandleForWriting.closeAndReturnError(null)
+        }
+
+        var outData: ByteArray = ByteArray(0)
+        var errData: ByteArray = ByteArray(0)
+        val group = dispatch_group_create()
+        val queue = dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT.toLong(), 0u)
+
+        dispatch_group_enter(group)
+        dispatch_async(queue) {
+            outData = outPipe.fileHandleForReading.readDataToEndOfFileAndReturnError(null)?.toByteArray() ?: ByteArray(0)
+            dispatch_group_leave(group)
+        }
+        dispatch_group_enter(group)
+        dispatch_async(queue) {
+            errData = errPipe.fileHandleForReading.readDataToEndOfFileAndReturnError(null)?.toByteArray() ?: ByteArray(0)
+            dispatch_group_leave(group)
+        }
+
+        var timedOut = false
+        try {
+            val maxPolls = (timeoutSeconds * 20L).coerceAtLeast(1L)
+            var polls = 0L
+            while (task.running && polls < maxPolls) {
+                delay(50.milliseconds)
+                polls++
+            }
+            timedOut = task.running
+        } catch (e: CancellationException) {
+            if (task.running) {
+                task.terminate()
+                val pid = task.processIdentifier
+                if (pid > 1) kill(pid, SIGKILL)
+            }
+            throw e
+        }
+
+        if (timedOut && task.running) {
+            task.terminate()
+            delay(150.milliseconds)
+            if (task.running) {
+                val pid = task.processIdentifier
+                if (pid > 1) kill(pid, SIGKILL)
+            }
+        }
+
+        dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 1_000_000_000L))
         return NativeCommandResult(
             exitCode = if (timedOut) -2 else task.terminationStatus,
             stdoutBytes = outData,

@@ -61,9 +61,6 @@ struct DetectionScreen: View {
         .onChange(of: vm.luksDialogPartition) { _, partition in
             syncLuksWindow(partition)
         }
-        .onChange(of: vm.macAdminPrompt?.id) { _, _ in
-            syncMacAdminWindow(vm.macAdminPrompt)
-        }
         .onChange(of: vm.showFullDiskAccessDialog) { _, show in
             syncFdaWindow(show)
         }
@@ -108,26 +105,6 @@ struct DetectionScreen: View {
         }
     }
 
-    private func syncMacAdminWindow(_ prompt: MacAdminPromptState?) {
-        if let prompt {
-            NativeWindowManager.shared.show(
-                id: WindowID.macAdmin,
-                title: vm.strings.macAdminDialogTitle,
-                vm: vm,
-                preferredWidth: 440,
-                minHeight: 240,
-                content: MacAdminPasswordDialogView(vm: vm, prompt: prompt),
-                onClose: {
-                    if vm.macAdminPrompt != nil && vm.macAdminPrompt?.isSubmitting == false {
-                        vm.dismissMacAdminDialog()
-                    }
-                }
-            )
-        } else {
-            NativeWindowManager.shared.close(id: WindowID.macAdmin)
-        }
-    }
-
     private func syncFdaWindow(_ show: Bool) {
         if show {
             NativeWindowManager.shared.show(
@@ -150,8 +127,8 @@ struct DetectionScreen: View {
                 id: WindowID.about,
                 title: vm.strings.aboutDialogTitle,
                 vm: vm,
-                preferredWidth: 420,
-                minHeight: 320,
+                preferredWidth: 480,
+                minHeight: 500,
                 content: AboutDialogView(vm: vm),
                 onClose: { vm.showAboutDialog = false }
             )

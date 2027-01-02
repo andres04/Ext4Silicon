@@ -2,9 +2,12 @@ import Foundation
 
 enum AppInfo {
     static let name = "Ext4Silicon"
-    static let version = "1.0.0"
+    static let version = "1.1.0"
     static let author = "Andrés Escobar"
-    static let githubURL = "https://github.com/andres04"
+    static let githubURL = "https://github.com/andres04/Ext4Silicon"
+    static let sponsorURL = "https://github.com/sponsors/andres04"
+    static let kofiURL = "https://ko-fi.com/andres04"
+    static let paypalURL = "https://paypal.me/andresdev04"
     static let license = "GNU GPL v3.0"
 }
 
@@ -70,6 +73,22 @@ enum LogLevel: String, Sendable {
     case success = "SUCCESS"
     case warning = "WARNING"
     case error = "ERROR"
+}
+
+enum EncryptionModeItem: String, Sendable {
+    case none = "NONE"
+    case luks = "LUKS"
+    case bitlocker = "BITLOCKER"
+    case veracrypt = "VERACRYPT"
+
+    var badgeLabel: String {
+        switch self {
+        case .none: ""
+        case .luks: "LUKS"
+        case .bitlocker: "BitLocker"
+        case .veracrypt: "VeraCrypt"
+        }
+    }
 }
 
 struct LogEntry: Identifiable, Sendable {
@@ -151,6 +170,7 @@ struct MountSessionItem: Identifiable, Equatable, Decodable, Sendable {
     let smbPort: Int
     let isEncrypted: Bool
     let isReadOnly: Bool
+    let filesystemType: String?
 }
 
 struct AlpineStatusItem: Equatable, Decodable, Sendable {
@@ -195,14 +215,6 @@ struct QemuStatusItem: Equatable, Decodable, Sendable {
     )
 
     var isReady: Bool { kind == "READY" }
-}
-
-struct MacAdminPromptState: Identifiable, Sendable {
-    let id = UUID()
-    let username: String
-    let reason: String
-    var errorMessage: String? = nil
-    var isSubmitting: Bool = false
 }
 
 enum FormatUtils {

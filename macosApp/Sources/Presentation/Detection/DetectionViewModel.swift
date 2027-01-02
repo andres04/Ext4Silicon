@@ -23,20 +23,17 @@ final class DetectionViewModel: ObservableObject {
     @Published var mountStatusDetail: String? = nil
     @Published var mountedSessions: [String: MountSessionItem] = [:]
     @Published var luksDialogPartition: PartitionItem? = nil
+    @Published var luksDialogMode: EncryptionModeItem = .luks
     @Published var luksDialogError: String? = nil
     @Published var luksPassphraseInput: String = ""
     @Published var luksShowPassword: Bool = false
-    @Published var macAdminPrompt: MacAdminPromptState? = nil
-    @Published var macAdminPasswordInput: String = ""
     @Published var showFullDiskAccessDialog: Bool = false
     @Published var fullDiskAccessDetail: String? = nil
     @Published var errorMessage: String? = nil
     @Published var userMessage: String? = nil
 
     private var systemUsername: String = NSUserName()
-    private var pendingAdminAction: ((String) -> Void)? = nil
-    private var pendingMountEncrypted: Bool = false
-    private var lastLuksPassphraseTemp: String? = nil
+    private var pendingEncryptionMode: EncryptionModeItem = .none
     private var client: KotlinCoreClient!
 
     var strings: AppStrings { AppStrings.forLanguage(language) }
@@ -167,36 +164,27 @@ final class DetectionViewModel: ObservableObject {
 
     func submitLuksPassphrase(_ passphrase: String) {
         guard let partition = luksDialogPartition else { return }
+        let mode = luksDialogMode
         luksDialogError = nil
-        lastLuksPassphraseTemp = passphrase
         luksDialogPartition = nil
-        startMount(partition: partition, isEncrypted: true, luksPassphrase: passphrase, macAdminPassword: nil)
+        startMount(partition: partition, encryptionMode: mode, luksPassphrase: passphrase)
+    }
+
+    func mountWithoutPassphraseFromDialog() {
+        guard let partition = luksDialogPartition else { return }
+        luksDialogError = nil
+        luksPassphraseInput = ""
+        luksShowPassword = false
+        luksDialogPartition = nil
+        startMount(partition: partition, encryptionMode: .none, luksPassphrase: nil)
     }
 
     func dismissLuksDialog() {
         luksDialogPartition = nil
+        luksDialogMode = .luks
         luksDialogError = nil
         luksPassphraseInput = ""
         luksShowPassword = false
-        lastLuksPassphraseTemp = nil
-    }
-
-    func submitMacAdminPassword(_ password: String) {
-        macAdminPrompt?.isSubmitting = true
-        macAdminPrompt?.errorMessage = nil
-        macAdminPasswordInput = ""
-        if let action = pendingAdminAction {
-            action(password)
-        }
-    }
-
-    func dismissMacAdminDialog() {
-        macAdminPrompt = nil
-        macAdminPasswordInput = ""
-        pendingAdminAction = nil
-        probingDeviceId = nil
-        mountingDeviceId = nil
-        mountStatusDetail = nil
     }
 
     func onUnmountPartitionClicked(_ session: MountSessionItem) {
@@ -230,28 +218,26 @@ final class DetectionViewModel: ObservableObject {
 
     private func startMount(
         partition: PartitionItem,
-        isEncrypted: Bool,
-        luksPassphrase: String?,
-        macAdminPassword: String?
+        encryptionMode: EncryptionModeItem,
+        luksPassphrase: String?
     ) {
         guard let isoPath = alpineStatus.localPath else {
             showAlpineSetupDialog = true
             return
         }
-        pendingMountEncrypted = isEncrypted
+        pendingEncryptionMode = encryptionMode
         mountingDeviceId = partition.deviceIdentifier
         mountStatusDetail = strings.msgStartingMount(partition.rawDeviceNode)
         appendLog(.info, strings.msgStartingMount(partition.rawDeviceNode))
 
         let luksB64 = luksPassphrase.map { Data($0.utf8).base64EncodedString() }
-        let adminB64 = macAdminPassword.map { Data($0.utf8).base64EncodedString() }
 
         client.send(BridgeCommandPayload(
             action: "mount_partition",
             deviceIdentifier: partition.deviceIdentifier,
             alpineIsoPath: isoPath,
             luksPassphraseBase64: luksB64,
-            macAdminPasswordBase64: adminB64
+            encryptionMode: encryptionMode.rawValue
         ))
     }
 
@@ -345,39 +331,29 @@ final class DetectionViewModel: ObservableObject {
 
         case "probe_result":
             probingDeviceId = nil
-            macAdminPrompt = nil
-            pendingAdminAction = nil
             guard let devId = ev.deviceIdentifier,
                   let partition = scanReport?.allPartitions.first(where: { $0.deviceIdentifier == devId }) else {
                 return
             }
-            if ev.probeResult == "LUKS_ENCRYPTED" {
+            switch ev.probeResult {
+            case "LUKS_ENCRYPTED":
+                luksDialogMode = .luks
                 luksDialogPartition = partition
                 luksDialogError = nil
-            } else {
-                startMount(partition: partition, isEncrypted: false, luksPassphrase: nil, macAdminPassword: nil)
+            case "BITLOCKER_ENCRYPTED":
+                luksDialogMode = .bitlocker
+                luksDialogPartition = partition
+                luksDialogError = nil
+            case "UNKNOWN":
+                luksDialogMode = .veracrypt
+                luksDialogPartition = partition
+                luksDialogError = nil
+            default:
+                startMount(partition: partition, encryptionMode: .none, luksPassphrase: nil)
             }
-
-        case "probe_need_admin":
-            probingDeviceId = nil
-            guard let devId = ev.deviceIdentifier else { return }
-            macAdminPrompt = MacAdminPromptState(username: systemUsername, reason: ev.reason ?? strings.macAdminDialogSubtitle)
-            pendingAdminAction = { [weak self] pass in
-                guard let self else { return }
-                self.probingDeviceId = devId
-                let b64 = Data(pass.utf8).base64EncodedString()
-                self.client.send(BridgeCommandPayload(action: "probe_partition", deviceIdentifier: devId, macAdminPasswordBase64: b64))
-            }
-
-        case "probe_invalid_admin":
-            probingDeviceId = nil
-            macAdminPrompt?.isSubmitting = false
-            macAdminPrompt?.errorMessage = strings.msgInvalidMacAdminPassword
 
         case "probe_error":
             probingDeviceId = nil
-            macAdminPrompt = nil
-            pendingAdminAction = nil
             if ev.requiresFullDiskAccess == true {
                 fullDiskAccessDetail = ev.rawDetails ?? ev.error
                 showFullDiskAccessDialog = true
@@ -422,9 +398,6 @@ final class DetectionViewModel: ObservableObject {
         case "MOUNTED":
             mountingDeviceId = nil
             mountStatusDetail = nil
-            macAdminPrompt = nil
-            pendingAdminAction = nil
-            lastLuksPassphraseTemp = nil
             if let session = ev.session {
                 mountedSessions[session.deviceIdentifier] = session
                 appendLog(.success, strings.logMountedSuccess(path: session.volumePath, port: session.smbPort))
@@ -434,45 +407,29 @@ final class DetectionViewModel: ObservableObject {
         case "WRONG_PASSPHRASE":
             mountingDeviceId = nil
             mountStatusDetail = nil
-            lastLuksPassphraseTemp = nil
             if let part = scanReport?.allPartitions.first(where: { $0.deviceIdentifier == devId }) {
+                luksDialogMode = pendingEncryptionMode == .none ? .luks : pendingEncryptionMode
                 luksDialogPartition = part
                 luksDialogError = strings.msgWrongLuksPassphrase
             }
             appendLog(.warning, strings.msgWrongLuksPassphrase)
 
-        case "NEED_ADMIN":
-            mountingDeviceId = nil
-            mountStatusDetail = nil
-            guard let part = scanReport?.allPartitions.first(where: { $0.deviceIdentifier == devId }) else { return }
-            let encrypted = pendingMountEncrypted
-            let luks = lastLuksPassphraseTemp
-            macAdminPrompt = MacAdminPromptState(username: systemUsername, reason: ev.reason ?? strings.macAdminDialogSubtitle)
-            pendingAdminAction = { [weak self] pass in
-                self?.startMount(partition: part, isEncrypted: encrypted, luksPassphrase: luks, macAdminPassword: pass)
-            }
-
-        case "INVALID_ADMIN":
-            mountingDeviceId = nil
-            mountStatusDetail = nil
-            macAdminPrompt?.isSubmitting = false
-            macAdminPrompt?.errorMessage = strings.msgInvalidMacAdminPassword
-
         case "FAILED":
             mountingDeviceId = nil
             mountStatusDetail = nil
-            macAdminPrompt = nil
-            pendingAdminAction = nil
-            lastLuksPassphraseTemp = nil
-            if ev.requiresFullDiskAccess == true {
+            if ev.requiresFullDiskAccess == true || ev.errorCode == "FULL_DISK_ACCESS_REQUIRED" {
                 fullDiskAccessDetail = ev.error
                 showFullDiskAccessDialog = true
                 openFullDiskAccessSettings()
                 appendLog(.warning, ev.error ?? strings.fdaDialogTitle)
-            } else if ev.requiresQemuInstall == true {
+            } else if ev.requiresQemuInstall == true || ev.errorCode == "QEMU_NOT_INSTALLED" {
                 showAlpineSetupDialog = true
-                errorMessage = ev.error
-                appendLog(.error, ev.error ?? "QEMU missing")
+                errorMessage = strings.msgSetupMissing("QEMU")
+                appendLog(.error, ev.error ?? strings.msgSetupMissing("QEMU"))
+            } else if ev.errorCode == "ALPINE_IMAGE_MISSING" {
+                showAlpineSetupDialog = true
+                errorMessage = strings.msgSetupMissing("Alpine Linux")
+                appendLog(.error, strings.msgSetupMissing("Alpine Linux"))
             } else {
                 let msg = ev.error ?? "Mount failed."
                 errorMessage = msg

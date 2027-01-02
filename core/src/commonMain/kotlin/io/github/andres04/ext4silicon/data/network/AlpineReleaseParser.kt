@@ -12,14 +12,14 @@ object AlpineReleaseParser {
         val entries = parseEntries(yaml)
         if (entries.isEmpty()) {
             return Result.failure(
-                IllegalStateException("El manifiesto latest-releases.yaml de Alpine está vacío o no es válido."),
+                IllegalStateException("Alpine latest-releases.yaml manifest is empty or invalid."),
             )
         }
 
         val normalizedBase = baseDirectoryUrl.trimEnd('/') + "/"
         val selectedEntry = entries.firstOrNull { it["flavor"] == targetFlavor }
             ?: return Result.failure(
-                IllegalStateException("No se encontró '$targetFlavor' en el manifiesto oficial de Alpine Linux."),
+                IllegalStateException("Target flavor '$targetFlavor' was not found in the official Alpine Linux manifest."),
             )
 
         val flavor = selectedEntry["flavor"].orEmpty()
@@ -33,7 +33,7 @@ object AlpineReleaseParser {
 
         if (fileName.isBlank() || sha256.isBlank() || sizeBytes <= 0L) {
             return Result.failure(
-                IllegalStateException("La entrada '$flavor' en latest-releases.yaml no contiene archivo, tamaño o SHA-256 válidos."),
+                IllegalStateException("Manifest entry '$flavor' is missing a valid file name, size, or SHA-256 checksum."),
             )
         }
 
@@ -42,7 +42,7 @@ object AlpineReleaseParser {
                 flavor = flavor,
                 arch = arch.ifBlank { AlpineRelease.TARGET_ARCH },
                 branch = branch.ifBlank { "latest-stable" },
-                version = version.ifBlank { "desconocida" },
+                version = version.ifBlank { "unknown" },
                 fileName = fileName,
                 downloadUrl = normalizedBase + fileName,
                 sizeBytes = sizeBytes,
